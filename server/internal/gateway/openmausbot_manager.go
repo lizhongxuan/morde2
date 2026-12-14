@@ -148,10 +148,9 @@ func NewOpenMausBotManager(options OpenMausBotManagerOptions) (*OpenMausBotManag
 	if startupTimeout < time.Second || startupTimeout > 2*time.Minute {
 		return nil, errors.New("OpenMausBot startup timeout must be between 1 second and 2 minutes")
 	}
-	path := os.Getenv("PATH")
-	if strings.TrimSpace(path) == "" {
-		path = filepath.Dir(nodeBinary) + string(os.PathListSeparator) + "/usr/bin:/bin"
-	}
+	// Do not expose Portal-specific project, toolchain or temporary executable
+	// directories to subprocess lookup in the managed runtime.
+	path := filepath.Dir(nodeBinary) + string(os.PathListSeparator) + "/usr/bin:/bin"
 	lang := os.Getenv("LANG")
 	if lang == "" {
 		lang = "C.UTF-8"
@@ -243,13 +242,34 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 				}
 				return instance.handler, nil
 			}
+			if instance.process != nil {
+				// An unresponsive launcher can still own the data directory.
+				// Do not detach it or start a second writer during shutdown.
+				return nil, errors.New("OpenMausBot managed process is not responding")
+			}
 		}
 	}
+	// The instance mutex only serializes callers within this Portal. A second
+	// Portal sharing the data root must wait through the health handshake too.
+	unlock, err := m.lockInstanceStartup(key)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	state, found, err := m.readOrCreateState(key)
 	if err != nil {
 		return nil, err
 	}
-	if found {
+	if found && !portsAvailable(state.Port, state.WebhookPort) {
+		// A listening port alone is not evidence that the launcher ever
+		// initialized these directories. Check both before sending a token.
+		for _, role := range []string{"data", "home"} {
+			dir := filepath.Join(m.dataRoot, key, role)
+			marker, err := openMausBotOwnerMarker(dir)
+			if err != nil || marker != openMausBotOwnerDigest(dir, state) {
+				return nil, errors.New("OpenMausBot running instance directory ownership is unverified")
+			}
+		}
 		if healthy, healthErr := m.instanceHealthy(state); healthErr == nil && healthy {
 			handler, handlerErr := NewOpenMausBotProxy(openMausBotAddress(state.Port), state.Capability)
 			if handlerErr != nil {
@@ -264,11 +284,13 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 			}
 			return handler, nil
 		}
-		if !portsAvailable(state.Port, state.WebhookPort) {
-			return nil, errors.New("OpenMausBot instance ports are occupied by an unverified process")
+		return nil, errors.New("OpenMausBot instance ports are occupied by an unverified process")
+	}
+	if found {
+		state, err = m.rotateColdCapability(key, state)
+		if err != nil {
+			return nil, err
 		}
-	} else if !portsAvailable(state.Port, state.WebhookPort) {
-		return nil, errors.New("OpenMausBot instance ports became occupied before startup")
 	}
 
 	// Start with no usable models. A stale runtime may start autonomous work
@@ -404,9 +426,6 @@ func (m *OpenMausBotManager) startInstance(state openMausBotInstanceState, key s
 	command.Stdin = nil
 	command.Stdout = io.Discard
 	command.Stderr = io.Discard
-	if systemRoot := os.Getenv("SystemRoot"); systemRoot != "" {
-		command.Env = append(command.Env, "SystemRoot="+systemRoot)
-	}
 	if err := command.Start(); err != nil {
 		return nil, nil, nil, fmt.Errorf("start isolated OpenMausBot instance: %w", err)
 	}
@@ -784,6 +803,10 @@ func writeOpenMausBotState(path string, state openMausBotInstanceState) error {
 	if err != nil {
 		return err
 	}
+	return installOpenMausBotFile(path, contents, false)
+}
+
+func installOpenMausBotFile(path string, contents []byte, replace bool) error {
 	dir := filepath.Dir(path)
 	temporary, err := os.CreateTemp(dir, ".openmausbot-state-*.tmp")
 	if err != nil {
@@ -806,16 +829,17 @@ func writeOpenMausBotState(path string, state openMausBotInstanceState) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	// A hard link installs the synced state atomically and refuses to replace a
-	// concurrent Portal process's state or an existing instance's capability.
-	if err := os.Link(temporaryPath, path); err != nil {
+	// Reserve new state without overwriting an existing binding. Only replace
+	// a validated directory marker during a locked cold restart.
+	if replace {
+		err = os.Rename(temporaryPath, path)
+	} else {
+		err = os.Link(temporaryPath, path)
+	}
+	if err != nil {
 		return err
 	}
-	if directory, err := os.Open(dir); err == nil {
-		_ = directory.Sync()
-		_ = directory.Close()
-	}
-	return nil
+	return syncOpenMausBotDirectory(dir)
 }
 
 func ensurePrivateDirectory(path string) (string, error) {

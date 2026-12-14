@@ -76,22 +76,68 @@ func (m *OpenMausBotManager) watchInstance(parent context.Context, key string, s
 	return ctx, cancel
 }
 
+// A complete reply may arrive before the periodic revocation check.
+func (m *OpenMausBotManager) verifyResponse(ctx context.Context, key string, state openMausBotInstanceState, done <-chan struct{}) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return errors.New("OpenMausBot process exited during the request")
+	default:
+		return m.verifyInstance(key, state)
+	}
+}
+
+func rejectOpenMausBotResponse(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(openMausBotErrorBody))
+}
+
+type openMausBotBoundWriter struct {
+	http.ResponseWriter
+	verify   func() error
+	rejected bool
+}
+
+// Preserve ResponseController support for streaming and upgrades.
+func (w *openMausBotBoundWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *openMausBotBoundWriter) WriteHeader(status int) {
+	if w.verify() != nil {
+		w.rejected = true
+		clear(w.Header())
+		rejectOpenMausBotResponse(w.ResponseWriter)
+		return
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *openMausBotBoundWriter) Write(data []byte) (int, error) {
+	if w.rejected {
+		// A 503 was already sent. Returning a write error here would cause
+		// ReverseProxy to abort that response before it reaches the client.
+		return len(data), nil
+	}
+	if err := w.verify(); err != nil {
+		return 0, err
+	}
+	return w.ResponseWriter.Write(data)
+}
+
 func (m *OpenMausBotManager) boundProxy(handler http.Handler, key string, state openMausBotInstanceState, done <-chan struct{}) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-done:
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		default:
-		}
-		if m.verifyInstance(key, state) != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(openMausBotErrorBody))
+		if m.verifyResponse(r.Context(), key, state, done) != nil {
+			rejectOpenMausBotResponse(w)
 			return
 		}
 		ctx, cancel := m.watchInstance(r.Context(), key, state, done)
 		defer cancel()
-		handler.ServeHTTP(w, r.WithContext(ctx))
+		writer := &openMausBotBoundWriter{
+			ResponseWriter: w,
+			verify:         func() error { return m.verifyResponse(ctx, key, state, done) },
+		}
+		handler.ServeHTTP(writer, r.WithContext(ctx))
 	})
 }

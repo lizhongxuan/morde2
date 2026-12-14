@@ -408,10 +408,7 @@ func (m *OpenMausBotManager) StreamOpenMausBotEvents(ctx context.Context, ownerI
 	defer cancel()
 	deliver := emit
 	emit = func(event app.OpenMausBotRuntimeEvent) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := m.verifyInstance(key, state); err != nil {
+		if err := m.verifyResponse(ctx, key, state, done); err != nil {
 			return err
 		}
 		return deliver(event)
@@ -801,27 +798,30 @@ func (m *OpenMausBotManager) doForUserWithCapabilities(ctx context.Context, owne
 	if _, err := m.HandlerForUser(ownerID); err != nil {
 		return nil, 0, fmt.Errorf("get isolated OpenMausBot runtime: %w", err)
 	}
-	state, _, err := m.stateForUser(ownerID)
-	if err != nil {
-		return nil, 0, err
-	}
-	return m.doOpenMausBotState(ctx, state, method, path, body, modelCapability, resourceCapability)
+	return m.doOpenMausBotState(ctx, ownerID, method, path, body, modelCapability, resourceCapability)
 }
 
 func (m *OpenMausBotManager) doForRunningUser(ctx context.Context, ownerID, method, path string) ([]byte, int, bool, error) {
 	if m == nil || !domain.ValidUserID(ownerID) || !validOpenMausBotClientPath(path) || !validOpenMausBotClientMethod(method, path) {
 		return nil, 0, false, errors.New("OpenMausBot request is invalid")
 	}
-	state, running, err := m.runningStateForUser(ownerID)
+	_, running, err := m.runningStateForUser(ownerID)
 	if err != nil || !running {
 		return nil, 0, running, err
 	}
-	content, status, err := m.doOpenMausBotState(ctx, state, method, path, nil, "", "")
+	content, status, err := m.doOpenMausBotState(ctx, ownerID, method, path, nil, "", "")
 	return content, status, true, err
 }
 
-func (m *OpenMausBotManager) doOpenMausBotState(ctx context.Context, state openMausBotInstanceState,
+func (m *OpenMausBotManager) doOpenMausBotState(ctx context.Context, ownerID string,
 	method, path string, body []byte, modelCapability, resourceCapability string) ([]byte, int, error) {
+	state, done, err := m.stateForUser(ownerID)
+	if err != nil {
+		return nil, 0, err
+	}
+	key := openMausBotUserKey(ownerID)
+	ctx, cancel := m.watchInstance(ctx, key, state, done)
+	defer cancel()
 	address := openMausBotAddress(state.Port)
 	request, err := http.NewRequestWithContext(ctx, method, address+path, bytes.NewReader(body))
 	if err != nil {
@@ -857,6 +857,9 @@ func (m *OpenMausBotManager) doOpenMausBotState(ctx context.Context, state openM
 	}
 	if len(content) > openMausBotResponseLimit {
 		return nil, 0, errors.New("OpenMausBot response exceeded the size limit")
+	}
+	if err := m.verifyResponse(ctx, key, state, done); err != nil {
+		return nil, 0, err
 	}
 	return content, response.StatusCode, nil
 }
