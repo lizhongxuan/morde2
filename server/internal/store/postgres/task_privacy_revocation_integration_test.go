@@ -293,6 +293,41 @@ func TestTaskModelDispatchIgnoresUnrelatedSameConversationRevocation(t *testing.
 	}
 }
 
+func TestTaskPrivacyReadLockContentionIsBoundedAndFailsClosed(t *testing.T) {
+	ctx := t.Context()
+	f := newCloudDSHStreamFixture(t)
+	store := f.route.store
+	tx, err := store.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var locked string
+	if err := tx.QueryRow(ctx, `SELECT id FROM conversations WHERE id=$1 FOR UPDATE`, f.conversationID).Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	got, err := store.GetTask(readCtx, f.task.ID, f.task.OwnerID)
+	var lock *pgconn.PgError
+	if domain.CodeOf(err) != domain.CodeConflict || !errors.As(err, &lock) || lock.Code != "55P03" || got.Task.ID != "" {
+		t.Fatalf("locked privacy read returned task=%q err=%v", got.Task.ID, err)
+	}
+	short, stop := context.WithTimeout(ctx, 15*time.Millisecond)
+	defer stop()
+	blocked, err := store.confirmTaskConversationPrivacyReads(short, f.task.OwnerID, []string{f.task.ID})
+	if !errors.Is(err, context.DeadlineExceeded) || blocked != nil {
+		t.Fatalf("cancelled privacy check returned data=%v error=%v", blocked, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.GetTask(ctx, f.task.ID, f.task.OwnerID)
+	if err != nil || got.Task.ID != f.task.ID {
+		t.Fatalf("unlocked task=%q error=%v", got.Task.ID, err)
+	}
+}
+
 func TestTaskStreamIgnoresUnrelatedSameConversationRevocation(t *testing.T) {
 	ctx := context.Background()
 	f := newCloudDSHStreamFixture(t)

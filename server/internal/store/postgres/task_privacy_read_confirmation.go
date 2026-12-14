@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -28,7 +29,6 @@ type taskPrivacyReadTarget struct {
 // completed read. Project locks are acquired before conversation locks to
 // match membership-revocation lock order.
 func (s *Store) confirmTaskConversationPrivacyReads(ctx context.Context, actorID string, taskIDs []string) (map[string]string, error) {
-	blocked := make(map[string]string)
 	if s == nil || ctx == nil || !domain.ValidUserID(actorID) {
 		return nil, domain.InvalidArgument("task_privacy_read", "Task privacy read identity is invalid")
 	}
@@ -45,9 +45,48 @@ func (s *Store) confirmTaskConversationPrivacyReads(ctx context.Context, actorID
 		uniqueIDs = append(uniqueIDs, id)
 	}
 	if len(uniqueIDs) == 0 {
-		return blocked, nil
+		return map[string]string{}, nil
 	}
 	sort.Strings(uniqueIDs)
+	// Two tasks may finish in the same conversation concurrently. NOWAIT
+	// prevents a lock inversion, but a short collision must not strand a
+	// completed execution. Roll back before waiting, then revalidate ownership,
+	// project membership and privacy together. Never retry a write or commit.
+	for delay := 5 * time.Millisecond; ; delay *= 2 {
+		blocked, err := s.confirmTaskPrivacyOnce(ctx, actorID, uniqueIDs)
+		var busy *taskPrivacyLockError
+		if !errors.As(err, &busy) {
+			return blocked, err
+		}
+		if delay > 80*time.Millisecond {
+			conflict := domain.NewError(domain.CodeConflict, "task conversation is being updated")
+			conflict.Err = busy.cause
+			return nil, conflict
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+type taskPrivacyLockError struct{ cause error }
+
+func (e *taskPrivacyLockError) Error() string { return "task conversation lock busy" }
+func (e *taskPrivacyLockError) Unwrap() error { return e.cause }
+
+// pgx can report a failed NOWAIT lock either at Query or while reading rows.
+func taskPrivacyLockFailure(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+		return &taskPrivacyLockError{cause: err}
+	}
+	return fmt.Errorf("lock Task privacy read conversations: %w", err)
+}
+
+func (s *Store) confirmTaskPrivacyOnce(ctx context.Context, actorID string, uniqueIDs []string) (map[string]string, error) {
+	blocked := make(map[string]string)
 	err := s.WithTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id,owner_id,COALESCE(project_id,''),initiator_id,conversation_id
 FROM tasks WHERE id=ANY($1::text[]) ORDER BY owner_id,project_id,conversation_id,id`, uniqueIDs)
@@ -110,11 +149,7 @@ JOIN unnest($1::text[],$2::text[]) requested(owner_id,conversation_id)
   ON requested.owner_id=c.owner_id AND requested.conversation_id=c.id
 ORDER BY c.owner_id,c.id FOR SHARE OF c NOWAIT`, owners, conversations)
 		if err != nil {
-			var postgresErr *pgconn.PgError
-			if errors.As(err, &postgresErr) && postgresErr.Code == "55P03" {
-				return domain.NewError(domain.CodeConflict, "task conversation is being updated")
-			}
-			return fmt.Errorf("lock Task privacy read conversations: %w", err)
+			return taskPrivacyLockFailure(err)
 		}
 		locked := make(map[string]struct{}, len(targetConversationKeys))
 		for rows.Next() {
@@ -127,7 +162,7 @@ ORDER BY c.owner_id,c.id FOR SHARE OF c NOWAIT`, owners, conversations)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return fmt.Errorf("iterate locked Task privacy conversations: %w", err)
+			return taskPrivacyLockFailure(err)
 		}
 		rows.Close()
 		if len(locked) != len(targetConversationKeys) {
