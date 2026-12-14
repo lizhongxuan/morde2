@@ -126,7 +126,7 @@ func TestCloudDSHNestedTaskCancellationLeavesIndependentTaskRunning(t *testing.T
 			t.Fatalf("%s did not start: %v; calls=%v; runtime=%s", name, ctx.Err(), model.snapshot(), supervisor.output())
 		}
 	}
-	parentDetails, err := store.GetTask(ctx, parent.Task.ID, owner.ID)
+	parentDetails, err := pollTaskDetails(ctx, store, parent.Task.ID, owner.ID)
 	if err != nil || parentDetails.Task.Status != task.StatusRunning || parentDetails.Task.AgentSessionID == "" {
 		t.Fatalf("parent Task was not active: %#v err=%v", parentDetails.Task, err)
 	}
@@ -148,7 +148,7 @@ func TestCloudDSHNestedTaskCancellationLeavesIndependentTaskRunning(t *testing.T
 		t.Fatalf("nested worker did not observe cancellation: %v", ctx.Err())
 	}
 	if err := waitF01(t, ctx, func() (bool, error) {
-		current, err := store.GetTask(ctx, parent.Task.ID, owner.ID)
+		current, err := pollTaskDetails(ctx, store, parent.Task.ID, owner.ID)
 		return err == nil && current.Task.Status == task.StatusCancelled, err
 	}, nil, nil); err != nil {
 		t.Fatalf("parent Task did not finish cancellation: %v; runtime=%s", err, supervisor.output())
@@ -168,13 +168,13 @@ WHERE s.task_id=$1 AND s.owner_id=$2 AND s.session_id=$3`, parent.Task.ID, owner
 		t.Fatal("cancelling the nested Task cancelled the independent Task model")
 	default:
 	}
-	siblingDetails, err := store.GetTask(ctx, sibling.Task.ID, owner.ID)
+	siblingDetails, err := pollTaskDetails(ctx, store, sibling.Task.ID, owner.ID)
 	if err != nil || siblingDetails.Task.Status != task.StatusRunning {
 		t.Fatalf("independent Task did not remain running: status=%s err=%v", siblingDetails.Task.Status, err)
 	}
 	model.releaseSibling()
 	if err := waitF01(t, ctx, func() (bool, error) {
-		current, err := store.GetTask(ctx, sibling.Task.ID, owner.ID)
+		current, err := pollTaskDetails(ctx, store, sibling.Task.ID, owner.ID)
 		return err == nil && current.Task.Status == task.StatusCompleted && current.Task.Result == "Nested sibling completed independently.", err
 	}, nil, nil); err != nil {
 		t.Fatalf("independent Task did not finish: %v; calls=%v", err, model.snapshot())

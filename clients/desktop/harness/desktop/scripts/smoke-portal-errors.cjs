@@ -436,6 +436,7 @@ async function exerciseManagedBots(app, page) {
       await page.getByRole('button', { name: '发送', exact: true }).click();
       if (fault === 'before') {
         const retry = messageRows.filter({ hasText: text }).getByRole('button', { name: '用原消息重试' });
+        await messageRows.filter({ hasText: text }).getByText('结果待核对', { exact: true }).waitFor();
         await retry.waitFor();
         const failedAttempts = managedAttempts.length;
         assert.ok(failedAttempts > start);
@@ -706,8 +707,11 @@ async function main() {
     assert.equal(await composer.inputValue(), '回执丢失后沿原消息身份恢复');
     await sendButton.click({ timeout: 10000 });
     const uncertainMessage = portalPage.locator('.omb-message-row').filter({ hasText: '回执丢失后沿原消息身份恢复' });
+    // A persisted, unclaimed draft can also expose retry. Wait for the
+    // actual lost-receipt state before inspecting the message or clicking.
+    await uncertainMessage.getByText('结果待核对', { exact: true }).waitFor({ timeout: 10000 });
     await uncertainMessage.getByRole('button', { name: '用原消息重试' }).waitFor({ timeout: 10000 });
-    assert.match(await uncertainMessage.innerText(), /消息结果尚未确认/u,
+    assert.match(await uncertainMessage.innerText(), /消息结果尚未确认|尚未确认是否收到/u,
       'a dropped response after server acceptance must be shown as unknown, not completed');
     assert.equal(chatAttempts.length, 1, 'the first send must reach the synthetic API exactly once');
     const originalAttempt = chatAttempts[0];
