@@ -305,6 +305,9 @@ func TestManagedOpenMausBotModelGatewayEndToEnd(t *testing.T) {
 }
 
 type postgresSyntheticModel struct {
+	coord     *coordinationModel
+	switching *inFlightModelSwitch
+	routine   bool
 	pool      *pgxpool.Pool
 	state     chan string
 	tools     chan int
@@ -363,11 +366,21 @@ func (g *diagnosticPostgresModelGateway) Complete(ctx context.Context, call app.
 }
 
 func (m *postgresSyntheticModel) Complete(ctx context.Context, request app.ModelRequest) (app.ModelResponse, error) {
+	if m.coord != nil {
+		return m.coord.complete(request)
+	}
+	if m.routine {
+		return app.ModelResponse{Text: "Synthetic routine reply", StopReason: "stop",
+			Usage: app.ModelUsage{Known: true, InputTokens: 3, OutputTokens: 4}}, nil
+	}
 	var state string
 	if err := m.pool.QueryRow(ctx, `SELECT state FROM openmausbot_message_deliveries LIMIT 1`).Scan(&state); err != nil {
 		return app.ModelResponse{}, err
 	}
 	m.state <- state
+	if m.switching != nil {
+		return m.switching.complete(ctx, request)
+	}
 	if m.actions != nil {
 		return m.actions.complete(ctx, request)
 	}
@@ -507,6 +520,9 @@ func TestManagedOpenMausBotDesktopActionsEndToEnd(t *testing.T) {
 }
 
 type managedBotScenario struct {
+	switchInFlight, routine bool
+	coordination            *coordinationModel
+
 	hasTools, legacyCatalog, revokeDuringTurn, apiRestartRecovery, desktop, desktopActions bool
 }
 
@@ -614,7 +630,20 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 	if _, err := pool.Exec(ctx, `INSERT INTO model_account_budgets(owner_id,token_limit,max_concurrent) VALUES ($1,2000000,1)`, user.ID); err != nil {
 		t.Fatal(err)
 	}
-	model := &postgresSyntheticModel{pool: pool, state: make(chan string, 8), tools: make(chan int, 8), ask: revokeDuringTurn}
+	model := &postgresSyntheticModel{routine: scenario.routine, pool: pool, state: make(chan string, 8), tools: make(chan int, 8), ask: revokeDuringTurn}
+	if scenario.coordination != nil {
+		model.coord = scenario.coordination
+		if model.coord.revoke || model.coord.archive || model.coord.two {
+			model.coord.started = make(chan struct{}, 2)
+			model.coord.release = make(chan struct{})
+		}
+		if _, err := pool.Exec(ctx, "UPDATE model_account_budgets SET max_concurrent=4 WHERE owner_id=$1", user.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if scenario.switchInFlight {
+		model.switching = &inFlightModelSwitch{started: make(chan string, 2), release: make(chan struct{})}
+	}
 	if scenario.desktop {
 		model.afterExit = make(chan struct{})
 		if scenario.desktopActions {
@@ -635,9 +664,17 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 		t.Fatal(err)
 	}
 	executions := &managedModelExecutionVerifier{}
+	coordinationAuthority, err := app.NewOpenMausBotCoordinationAuthority(store, executions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routineAuthority, err := app.NewOpenMausBotRoutineAuthority(store, executions)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hosts := managedModelGatewayHostStub{}
 	router, err := api.New(api.Deps{Hosts: hosts, TLSAuthorizer: hosts, Verifier: managedModelGatewayVerifierStub{},
-		Auth: managedModelGatewayAuthStub{}, ModelGateway: diagnosticGateway, OpenMausBotModelCapabilities: capabilities,
+		RoutineAuthority: routineAuthority, CoordinationAuthority: coordinationAuthority, Auth: managedModelGatewayAuthStub{}, ModelGateway: diagnosticGateway, OpenMausBotModelCapabilities: capabilities,
 		OpenMausBotModelExecutions: executions, MCPDisabled: true}, api.Options{
 		Logger: zap.NewNop(), Metrics: prometheus.NewRegistry(), APIMaxBodyBytes: 1 << 20, MCPMaxBodyBytes: 1 << 20,
 		SessionTTL: time.Hour, HostScheme: "http", PortalDomain: "portal.example.test", HostSuffix: "hosts.invalid", PreviewPortMin: 1024,
@@ -649,6 +686,18 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 	modelErrorBodies := make(chan string, 4)
 	modelAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		response := &modelGatewayTestResponse{ResponseWriter: w, status: http.StatusOK}
+		if scenario.coordination != nil && scenario.coordination.limit != nil &&
+			strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+app.OpenMausBotCoordinationPrefix) {
+			if _, err := pool.Exec(r.Context(), "UPDATE model_account_budgets SET token_limit=1 WHERE owner_id=$1", user.ID); err != nil {
+				t.Errorf("adjust synthetic child budget: %v", err)
+			}
+			router.ServeHTTP(response, r)
+			select {
+			case scenario.coordination.limit <- response.status:
+			default:
+			}
+			return
+		}
 		router.ServeHTTP(response, r)
 		if response.status >= 400 {
 			select {
@@ -757,6 +806,10 @@ WHERE d.owner_id=$1 AND d.content='代码助手 · 离线交付'`, user.ID).Scan
 	if err != nil {
 		t.Fatal(err)
 	}
+	if scenario.routine {
+		runManagedRoutine(t, ctx, principal, bot, store, pool, manager, managerOptions, service, capabilities, executions)
+		return
+	}
 	if legacyCatalog {
 		// Emulate an old Portal updating a new runtime: absent fields must
 		// replace, not inherit, the previously enabled capabilities.
@@ -798,6 +851,16 @@ WHERE d.owner_id=$1 AND d.content='代码助手 · 离线交付'`, user.ID).Scan
 		BotID: bot.ID, Title: "Synthetic conversation", IdempotencyKey: "real-db-conversation-1"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if scenario.coordination != nil {
+		releaseOnce.Do(func() { close(release) })
+		runManagedCoordination(t, ctx, service, manager, model, principal, bot, conversation, modelErrors)
+		return
+	}
+	if scenario.switchInFlight {
+		releaseOnce.Do(func() { close(release) })
+		runManagedInFlightSwitch(t, ctx, service, manager, model, principal, bot, conversation, ciphertext)
+		return
 	}
 	if apiRestartRecovery {
 		runManagedOpenMausBotMessageAPIRecovery(t, ctx, user, principal, bot, conversation, store, pool, manager,

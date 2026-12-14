@@ -553,6 +553,31 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /api/bots/{id}/conversations/{conversation_id}/delegated-tasks/stop:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' } }
+      - { name: conversation_id, in: path, required: true, schema: { $ref: '#/components/schemas/ConversationId' } }
+    post:
+      tags: [Bot engine]
+      operationId: stopOpenMausBotDelegation
+      summary: Stop only the active child execution observed by this owner
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [delegation_id, collaborator_bot_id, stop_guard]
+              properties:
+                delegation_id: { type: string }
+                collaborator_bot_id: { type: string, pattern: '^bot_[a-f0-9]{32}$' }
+                stop_guard: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '204': { description: Interrupt acknowledged. Refresh the task to check the final outcome. }
+        '409': { description: Target is stale or no longer active }
+        default: { $ref: '#/components/responses/Error' }
   /api/bots/{id}/conversations/{conversation_id}/delegated-tasks:
     parameters:
       - name: id
@@ -567,7 +592,7 @@ paths:
       tags: [Bot engine]
       operationId: listOpenMausBotDelegatedTasks
       summary: Read delegated task status for one mapped Bot conversation
-      description: Morde reconstructs direct delegations from the owner-mapped parent transcript, then links a collaborator only when its public Bot task snapshot matches the parent Bot, thread, and handoff id. State comes from OpenMausBot's handoff status. Result text is labeled as a Bot report and is never verification; evidence contains metadata from actual child-thread tool receipts. The 0.1.198 public task snapshot does not provide a reconnect-safe guarded active turn snapshot, so delegated task stop is unavailable. A fresh GET reconciles status after reconnect; truncated indicates the bounded parent transcript or response limit was reached, while evidence_truncated applies to an individual child thread.
+      description: Morde reconstructs direct delegations from the owner-mapped parent transcript, then links a collaborator only when its public Bot task snapshot matches the parent Bot, thread, and handoff id. State comes from OpenMausBot's handoff status. Result text is labeled as a Bot report and is never verification; evidence contains metadata from actual child-thread tool receipts. Stopping requires an independent live coordinator snapshot, matching Bot ownership, and task control scope. A fresh GET reconciles status after reconnect; truncated indicates the bounded parent transcript or response limit was reached, while evidence_truncated applies to an individual child thread.
       security: [{ portalSession: [] }, { clientCredential: [] }]
       responses:
         '200':
@@ -697,6 +722,172 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /api/bots/{id}/conversation-preferences:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' } }
+    get:
+      tags: [Bot engine]
+      operationId: listOpenMausBotConversationPreferences
+      summary: Read conversation marks and suggested collaborators for one owned Bot
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      responses:
+        '200':
+          description: Preferences for active conversations in the owner's conversation list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/OpenMausBotConversationPreference' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/bots/{id}/conversations/{conversation_id}/preferences:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' } }
+      - { name: conversation_id, in: path, required: true, schema: { $ref: '#/components/schemas/ConversationId' } }
+    patch:
+      tags: [Bot engine]
+      operationId: patchOpenMausBotConversationPreferences
+      summary: Save a mark or preferred collaborators without granting access or starting work
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PatchOpenMausBotConversationPreferencesRequest' }
+      responses:
+        '200':
+          description: Saved preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenMausBotConversationPreference' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/bots/{id}/conversations/{conversation_id}/forks:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' } }
+      - { name: conversation_id, in: path, required: true, schema: { $ref: '#/components/schemas/ConversationId' } }
+    post:
+      tags: [Bot engine]
+      operationId: forkOpenMausBotConversation
+      summary: Fork from the latest completed text on the active upstream path
+      description: Replays never repeat an upstream fork. If the upstream result cannot be verified the request remains unresolved.
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '201':
+          description: New conversation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenMausBotConversation' }
+        '200':
+          description: Previously created conversation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenMausBotConversation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/bots/{id}/conversations/{conversation_id}/workspace-files:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' } }
+      - { name: conversation_id, in: path, required: true, schema: { $ref: '#/components/schemas/ConversationId' } }
+    post:
+      tags: [Bot engine]
+      operationId: readOpenMausBotWorkspaceFiles
+      summary: List approved workspace files or preview one exact UTF-8 file (up to 40960 bytes)
+      description: Read-only. Omit file for a page of regular files on the currently applied snapshot. Supply a returned file reference to preview. No local file upload or implicit grants.
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [host_id, workspace_id]
+              properties:
+                host_id: { type: string }
+                workspace_id: { type: string }
+                after: { type: string }
+                revision: { type: integer, format: int64, minimum: 0 }
+                file: { $ref: '#/components/schemas/OpenMausBotWorkspaceFileReference' }
+      responses:
+        '200':
+          description: Current snapshot page or verified text preview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenMausBotWorkspaceFilePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/bots/{id}/private-skills/{name}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' } }
+      - { name: name, in: path, required: true, schema: { type: string, maxLength: 64, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' } }
+    patch:
+      tags: [Bot engine]
+      operationId: setOpenMausBotPrivateSkill
+      summary: Pause an owned private skill or resume a previously reviewed and unchanged skill
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, revision]
+              properties:
+                enabled: { type: boolean }
+                revision: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '204': { description: Confirmed by independent readback }
+        '409': { description: Unreviewed, busy or changed skill }
+        default: { $ref: '#/components/responses/Error' }
+  /api/bots/{id}/memory-mode:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' } }
+    patch:
+      tags: [Bot engine]
+      operationId: setOpenMausBotMemoryMode
+      summary: Enable or disable memory for future turns of an owned Bot without deleting notes
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '204': { description: Verified by reading the Bot configuration back }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient scope }
+        '404': { description: Bot not found }
+        '409': { description: Busy Bot or conflicting readback }
+        '503': { description: Runtime unavailable or result uncertain }
   /api/bots/{id}/model:
     parameters:
       - name: id
@@ -1282,12 +1473,77 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         default: { $ref: '#/components/responses/Error' }
+  /api/model/v1/openmausbot/coordination-capability:
+    post:
+      tags: [Models]
+      operationId: authorizeOpenMausBotCoordination
+      summary: Bind a live delegation or wake to a consented root message
+      description: Internal managed runtime only. Root receives approved peers only. A child or wake receives an independent, expiring bearer for chat completions. Requires a direct local request without session cookies or proxy headers.
+      security: [{ mordeRoutineBridge: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ownerId, executionId]
+              properties:
+                ownerId: { type: string }
+                executionId: { type: string }
+      responses:
+        '200':
+          description: Never cached. Only for the requesting runtime execution.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  capability: { type: string }
+                  botIds: { type: array, maxItems: 4, items: { type: string } }
+        default: { $ref: '#/components/responses/Error' }
+  /api/model/v1/openmausbot/routine-capability:
+    post:
+      tags: [Models]
+      operationId: authorizeOpenMausBotRoutine
+      summary: Authorize a running personal Bot schedule
+      description: Internal managed runtime only. A direct loopback connection with the current owner's bridge header and no cookies or proxy headers is required. The active personal Bot mapping, approved account and pending run are verified. A bearer is usable only for chat completions during this run. Its digest and the runtime execution generation must match the active thread before and after each inference.
+      security: [{ mordeRoutineBridge: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ownerId, botId, routineId, runId, threadId]
+              properties:
+                ownerId: { type: string, pattern: '^u[a-z0-9]{7}$' }
+                botId: { type: string, pattern: '^bot_[a-f0-9]{32}$' }
+                routineId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+                runId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+                threadId: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+      responses:
+        '200':
+          description: Short-lived bearer for this execution only. Do not cache.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [capability]
+                properties:
+                  capability: { type: string, pattern: '^morde-routine-model-cap-v1\.[A-Za-z0-9_-]{43}$' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/model/v1/chat/completions:
     post:
       tags: [Models]
       operationId: createPlatformChatCompletion
       summary: Run one model inference
-      description: Requires a user Session or installation-bound Client for direct requests, or a short-lived process-local Morde turn capability for a Morde-authorized personal Bot turn. The capability is accepted only on this endpoint, binds the owner, Bot, conversation and message, has only the chat.completions scope, and is invalidated on stop, expiry or Portal process restart. Project Bot turns are not supported. All calls use the owner's model connection and account budget. Shared platform models require a configured account model budget; caller-owned personal models do not consume it. This endpoint returns tool calls without executing them. It supports text, inline base64 images, function tools, temperature and text streaming; unsupported options such as stop sequences, remote image URLs and forced tool choice are rejected. A repeated call is not dispatched again; if its result was not saved by the caller, reconcile instead of retrying with a new key. No complete request or response is retained by the model ledger.
+      description: Requires a user Session or installation-bound Client for direct requests, or a short-lived process-local Morde turn capability for a Morde-authorized personal Bot turn. The capability is accepted only on this endpoint, binds the owner, Bot, conversation and message, has only the chat.completions scope, and is invalidated on stop, expiry or Portal process restart. Managed personal routines use a separate 30-minute bearer. Its persisted digest and execution generation must match the active run, and expiry, revocation or run completion invalidates it. Child and wake executions use their own ledger binding and bearer, with live checks against the consenting root and selected Bot. Project Bot turns are not supported. All calls use the owner's model connection and account budget. Shared platform models require a configured account model budget; caller-owned personal models do not consume it. This endpoint returns tool calls without executing them. It supports text, inline base64 images, function tools, temperature and text streaming; unsupported options such as stop sequences, remote image URLs and forced tool choice are rejected. A repeated call is not dispatched again; if its result was not saved by the caller, reconcile instead of retrying with a new key. No complete request or response is retained by the model ledger.
       security: [{ portalSession: [] }, { bearerToken: [] }, { mordeModelTurnCapability: [] }]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -11133,11 +11389,16 @@ components:
       scheme: bearer
       bearerFormat: chk_, chd_, or chc_
       description: Bearer platform API key (`chk_`), scoped sync credential (`chd_`), or restricted client credential (`chc_`).
+    mordeRoutineBridge:
+      type: apiKey
+      in: header
+      name: X-Morde-OpenMausBot-Capability
+      description: Scoped to the managed runtime of one account. Local server-to-server use only.
     mordeModelTurnCapability:
       type: http
       scheme: bearer
-      bearerFormat: morde-model-cap-v1
-      description: Short-lived in-memory capability for a Morde-authorized personal OpenMausBot turn. Accepted only by POST /api/model/v1/chat/completions; it cannot authenticate Portal or Bot APIs.
+      bearerFormat: morde-model-cap-v1, morde-routine-model-cap-v1 or morde-coordination-model-cap-v1
+      description: Short-lived capability for a Morde-authorized personal OpenMausBot turn or a single managed personal routine execution. Accepted only by POST /api/model/v1/chat/completions; it cannot authenticate Portal or Bot APIs.
     clientCredential:
       type: http
       scheme: bearer
@@ -14579,6 +14840,7 @@ components:
       description: OpenMausBot's thread-scoped message object, projected with Morde client_message_id and delivery_state when it matches a durable Morde send receipt.
       required: [id, role, kind]
       properties:
+        workspace_file: { $ref: '#/components/schemas/OpenMausBotWorkspaceFileReference' }
         id: { type: string, minLength: 1, maxLength: 128 }
         role: { type: string, minLength: 1, maxLength: 32 }
         kind: { type: string, minLength: 1, maxLength: 64 }
@@ -14649,8 +14911,9 @@ components:
           maxItems: 50
           items: { $ref: '#/components/schemas/OpenMausBotDelegatedTaskEvidence' }
         evidence_truncated: { type: boolean }
-        can_stop: { type: boolean, enum: [false], description: False because OpenMausBot 0.1.198 has no reconnect-safe active turn snapshot for delegated tasks. }
-        stop_unavailable_reason: { type: string, enum: [no_guarded_active_turn_snapshot] }
+        can_stop: { type: boolean }
+        stop_guard: { type: string, pattern: '^[a-f0-9]{64}$', description: Opaque concurrency guard. Does not authorize a stop. }
+        stop_unavailable_reason: { type: string, enum: [no_guarded_active_turn_snapshot, ''] }
       additionalProperties: false
     OpenMausBotDelegatedTaskPage:
       type: object
@@ -14907,6 +15170,7 @@ components:
       type: object
       required: [name, enabled]
       properties:
+        revision: { type: string, pattern: '^[a-f0-9]{64}$', description: Only present when private skill can be paused or resumed. }
         name: { type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
         enabled: { type: boolean }
       additionalProperties: false
@@ -14917,6 +15181,51 @@ components:
       properties:
         instanceId: { type: string, enum: [morde] }
         model: { type: string, pattern: '^p[a-z0-9]{7}$' }
+    OpenMausBotConversationMark:
+      type: string
+      enum: [none, pinned, archived]
+    OpenMausBotConversationParticipants:
+      type: array
+      description: Preferred collaborators on this owner's Bot. No access grants or automatic delegation.
+      maxItems: 16
+      uniqueItems: true
+      items: { type: string, pattern: '^bot_[a-f0-9]{32}$' }
+    PatchOpenMausBotConversationPreferencesRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        mark: { $ref: '#/components/schemas/OpenMausBotConversationMark' }
+        participant_bot_ids: { $ref: '#/components/schemas/OpenMausBotConversationParticipants' }
+    OpenMausBotConversationPreference:
+      type: object
+      required: [conversation_id, mark, participant_bot_ids]
+      additionalProperties: false
+      properties:
+        conversation_id: { $ref: '#/components/schemas/ConversationId' }
+        mark: { $ref: '#/components/schemas/OpenMausBotConversationMark' }
+        participant_bot_ids: { $ref: '#/components/schemas/OpenMausBotConversationParticipants' }
+    OpenMausBotWorkspaceFileReference:
+      type: object
+      description: Exact file selected from an authorized workspace. Only this reference travels with the message. The Bot reads using its authorized file tool.
+      additionalProperties: false
+      required: [host_id, workspace_id, revision, path, size_bytes, sha256]
+      properties:
+        host_id: { type: string }
+        workspace_id: { type: string }
+        revision: { type: integer, format: int64, minimum: 0 }
+        path: { type: string, minLength: 1 }
+        size_bytes: { type: integer, format: int64, minimum: 0 }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    OpenMausBotWorkspaceFilePage:
+      type: object
+      additionalProperties: false
+      required: [items, revision]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/OpenMausBotWorkspaceFileReference' } }
+        revision: { type: integer, format: int64, minimum: 0 }
+        next_after: { type: string }
+        preview: { type: string, maxLength: 40960 }
     OpenMausBotSettingsSummary:
       type: object
       required: [bot_id, display_name, skills, skills_complete, memory_index_bytes, tools, tools_available, tools_blocked_by]
@@ -14929,6 +15238,7 @@ components:
           maxItems: 256
           items: { $ref: '#/components/schemas/OpenMausBotSettingsSkill' }
         skills_complete: { type: boolean, description: Indicates whether the upstream supplied a reliable private-origin skills marker. }
+        memory_enabled: { type: boolean, description: Present when the managed runtime supports memory changes. }
         memory_index_bytes: { type: integer, minimum: 0, maximum: 1099511627776, description: Byte count from memory/capacity index metadata; no existence flag or timestamp is exposed. }
         tools:
           type: array
@@ -14944,6 +15254,8 @@ components:
       type: object
       required: [client_message_id, text]
       properties:
+        delegated_bot_ids: { type: array, minItems: 1, maxItems: 4, uniqueItems: true, items: { type: string, pattern: '^bot_[a-f0-9]{32}$' } }
+        workspace_file: { $ref: '#/components/schemas/OpenMausBotWorkspaceFileReference' }
         client_message_id: { type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
         text: { type: string, minLength: 1, maxLength: 100000 }
       additionalProperties: false

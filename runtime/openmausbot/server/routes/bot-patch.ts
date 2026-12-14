@@ -14,6 +14,7 @@ import { dropRemovedGrants, MAX_ALWAYS_ALLOW } from "../always-allow.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
 import { checkBrowserProfileChange, settleBrowserChange } from "../bot-browser-profile.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
+import { isMordeManagedRuntime } from "../morde-managed.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
 import { accessFromVisibility } from "../../shared/bot-access.ts";
 import { parseVisibility } from "../bot-visibility.ts";
@@ -122,11 +123,15 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
     let m: RegExpMatchArray | null = null;
     const routines = deps.routines();
     const requirePinnedClientThread = pinnedClientThread(auth, req);
-    m = path.match(/^\/api\/bots\/([\w-]+)$/);
+    m = path.match(/^\/api\/bots\/([\w-]+)(\/memory-mode)?$/);
+    if (m?.[2] && !isMordeManagedRuntime()) return PASS;
     if (m && method === "PATCH") {
       const body = await readBody(req);
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
+      }
+      if (m[2] && (typeof body.memoryEnabled !== "boolean" || Object.keys(body).length !== 1)) {
+        return json(res, 400, { error: "Expected only memoryEnabled" });
       }
       const pairedDevice = req.headers["x-openmausbot-companion"] === "1";
       if ((auth.kind === "session" && !auth.scopes.includes("admin")) || pairedDevice) {

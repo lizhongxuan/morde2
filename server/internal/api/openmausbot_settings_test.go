@@ -160,3 +160,42 @@ func TestOpenMausBotSetModelOnlyAcceptsManagedSelection(t *testing.T) {
 		})
 	}
 }
+
+type writableSettings struct {
+	*openMausBotSettingsAPIServiceStub
+	writes int
+}
+
+func (s *writableSettings) SetBotMemory(_ context.Context, principal identity.Principal, id string, enabled bool) error {
+	s.writes++
+	s.lastPrincipal = principal
+	s.lastBotID = id
+	s.value.MemoryEnabled = &enabled
+	return nil
+}
+
+func TestOpenMausBotSettingsMemoryRejectsInvalidChanges(t *testing.T) {
+	const id = "bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const path = "/api/bots/" + id + "/memory-mode"
+	actor := identity.Principal{UserID: "u1234567", Role: identity.RoleUser, Kind: identity.KindSession, TokenID: "t1234567"}
+	service := &writableSettings{openMausBotSettingsAPIServiceStub: &openMausBotSettingsAPIServiceStub{}}
+	router := newOpenMausBotSettingsAPITestRouter(t, service, &actor)
+	for _, test := range []struct {
+		suffix, body string
+		want         int
+	}{
+		{"", `{}`, 400}, {"", `{"enabled":null}`, 400}, {"", `{"enabled":true,"host":"h1234567"}`, 400},
+		{"?force=true", `{"enabled":true}`, 400}, {"", `{"enabled":false}`, 204},
+	} {
+		req := httptest.NewRequest(http.MethodPatch, path+test.suffix, strings.NewReader(test.body))
+		req.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != test.want {
+			t.Errorf("memory update status=%d want=%d", out.Code, test.want)
+		}
+	}
+	if service.writes != 1 || service.lastBotID != id || service.lastPrincipal.UserID != actor.UserID || service.value.MemoryEnabled == nil || *service.value.MemoryEnabled {
+		t.Fatal("wrong memory update")
+	}
+}

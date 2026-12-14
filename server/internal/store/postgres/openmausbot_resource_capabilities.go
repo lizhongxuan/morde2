@@ -18,6 +18,15 @@ const openMausBotResourceCapabilityColumns = `c.id::text,t.owner_id,t.bot_id,c.r
   c.runtime_thread_id,t.send_id,t.id::text,COALESCE(t.runtime_message_id,''),COALESCE(t.runtime_execution_id,''),
   c.scope,c.expires_at,c.revoked_at`
 
+// Issuance, verification and operation admission share the same personal
+// identity boundary. A persisted turn alone cannot authorize an inactive
+// user or profile, a project mapping, or a deleted conversation.
+const openMausBotResourcePersonalTurnJoins = `JOIN users u ON u.id=t.owner_id AND u.status='approved'
+JOIN bot_profiles p ON p.owner_id=t.owner_id AND p.id=t.bot_id AND p.project_id IS NULL AND p.state='active'
+JOIN openmausbot_bot_mappings m ON m.owner_id=t.owner_id AND m.bot_id=t.bot_id AND m.scope_key='' AND m.state='active'
+JOIN openmausbot_conversation_mappings cn ON cn.owner_id=t.owner_id AND cn.bot_id=t.bot_id
+  AND cn.conversation_id=t.conversation_id AND cn.scope_key='' AND cn.state='active'`
+
 func (s *Store) CreateOpenMausBotResourceCapabilityForSend(ctx context.Context, value app.OpenMausBotResourceCapability,
 	resourceDigest, modelDigest []byte) (app.OpenMausBotResourceCapability, error) {
 	return s.createOpenMausBotResourceCapability(ctx, value, resourceDigest, modelDigest, nil)
@@ -71,12 +80,10 @@ WHERE owner_id=$1 AND bot_id=$2 AND conversation_id=$3 AND send_id=$4 FOR UPDATE
 
 	var turnID string
 	err = tx.QueryRow(ctx, `SELECT t.id::text FROM openmausbot_model_turns t
-JOIN openmausbot_bot_mappings m ON m.owner_id=t.owner_id AND m.bot_id=t.bot_id
-JOIN openmausbot_conversation_mappings cn ON cn.owner_id=t.owner_id AND cn.bot_id=t.bot_id AND cn.conversation_id=t.conversation_id
+`+openMausBotResourcePersonalTurnJoins+`
 WHERE t.capability_digest=$1 AND t.owner_id=$2 AND t.bot_id=$3 AND t.conversation_id=$4 AND t.send_id=$5
   AND t.scope='chat.completions' AND t.revoked_at IS NULL AND t.expires_at>clock_timestamp()
-  AND m.state='active' AND m.scope_key='' AND m.upstream_bot_id=$6
-  AND cn.state='active' AND cn.scope_key='' AND cn.upstream_thread_id=$7
+  AND m.upstream_bot_id=$6 AND cn.upstream_thread_id=$7
 FOR UPDATE OF t`, modelDigest, value.OwnerID, value.BotID, value.ConversationID, value.SendID,
 		value.RuntimeBotID, value.RuntimeConversationID).Scan(&turnID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -111,14 +118,12 @@ func (s *Store) GetOpenMausBotResourceCapability(ctx context.Context, digest []b
 	err := s.pool.QueryRow(ctx, `SELECT `+openMausBotResourceCapabilityColumns+`
 FROM openmausbot_resource_turn_capabilities c
 JOIN openmausbot_model_turns t ON t.id=c.model_turn_id AND t.owner_id=c.owner_id
-JOIN openmausbot_bot_mappings m ON m.owner_id=t.owner_id AND m.bot_id=t.bot_id
-JOIN openmausbot_conversation_mappings cn ON cn.owner_id=t.owner_id AND cn.bot_id=t.bot_id AND cn.conversation_id=t.conversation_id
+`+openMausBotResourcePersonalTurnJoins+`
 JOIN openmausbot_message_deliveries d ON d.owner_id=t.owner_id AND d.bot_id=t.bot_id AND d.conversation_id=t.conversation_id AND d.send_id=t.send_id
 WHERE c.capability_digest=$1 AND c.scope='resource.operation' AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()
   AND t.scope='chat.completions' AND t.revoked_at IS NULL AND t.expires_at>clock_timestamp()
   AND d.stop_requested_at IS NULL AND d.state IN ('sending','accepted')
-  AND m.upstream_bot_id=c.runtime_bot_id AND cn.upstream_thread_id=c.runtime_thread_id
-  AND m.state='active' AND m.scope_key='' AND cn.state='active' AND cn.scope_key=''`, digest).Scan(
+  AND m.upstream_bot_id=c.runtime_bot_id AND cn.upstream_thread_id=c.runtime_thread_id`, digest).Scan(
 		&value.ID, &value.OwnerID, &value.BotID, &value.RuntimeBotID, &value.ConversationID, &value.RuntimeConversationID,
 		&value.SendID, &value.ModelTurnID, &value.RuntimeMessageID, &value.RuntimeExecutionID, &value.Scope, &value.ExpiresAt, &value.RevokedAt)
 	if errors.Is(err, pgx.ErrNoRows) {

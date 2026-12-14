@@ -429,6 +429,17 @@ func TestPostgresOpenMausBotResourceOperationRejectsGrantRevisionCapabilityAndFe
 	if _, err := service.MarkOpenMausBotResourceOperationDispatched(ctx, key, prepared.LeaseVersion, app.AgentHostFence{RuntimeGeneration: 2, RuntimeInstanceID: instanceID, AIAllowed: true}); domain.CodeOf(err) != domain.CodeConflict {
 		t.Fatalf("changed Host fence = %v", err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE openmausbot_conversation_mappings SET upstream_thread_id='thread_replaced_0001'
+WHERE owner_id=$1 AND bot_id=$2 AND conversation_id=$3`, owner.ID, botID, conversationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.MarkOpenMausBotResourceOperationDispatched(ctx, key, prepared.LeaseVersion, fence); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("dispatch after conversation remap = %v, want unauthenticated", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE openmausbot_conversation_mappings SET upstream_thread_id=$4
+WHERE owner_id=$1 AND bot_id=$2 AND conversation_id=$3`, owner.ID, botID, conversationID, thread); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `UPDATE openmausbot_resource_grants SET version=2,permissions=ARRAY['read','write'],updated_at=clock_timestamp() WHERE owner_id=$1 AND bot_id=$2 AND host_id='h1234567' AND workspace_id='w1234567'`, owner.ID, botID); err != nil {
 		t.Fatal(err)
 	}

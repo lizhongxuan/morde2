@@ -88,6 +88,8 @@ type Deps struct {
 	ModelConnections             ModelConnectionManager
 	MCPConnectors                MCPConnectorManager
 	ModelGateway                 ModelGateway
+	RoutineAuthority             OpenMausBotRoutineAuthority
+	CoordinationAuthority        OpenMausBotCoordinationAuthority
 	OpenMausBotModelCapabilities OpenMausBotModelCapabilityVerifier
 	OpenMausBotModelExecutions   OpenMausBotModelExecutionVerifier
 	OpenMausBots                 OpenMausBotBusinessService
@@ -398,9 +400,15 @@ func (h *api) authenticate(c *gin.Context) {
 		}
 	}
 	authorization := c.GetHeader("Authorization")
-	if !foundCookie && c.FullPath() == "/api/model/v1/chat/completions" && isOpenMausBotModelCapabilityAuthorization(authorization) {
+	if !foundCookie && c.FullPath() == "/api/model/v1/chat/completions" &&
+		(isOpenMausBotModelCapabilityAuthorization(authorization) || routineBearer(authorization) != "" || coordinationBearer(authorization) != "") {
 		// This endpoint performs its own capability validation. The model token
 		// is not a Portal login token and must never authenticate other routes.
+		c.Next()
+		return
+	}
+	if !foundCookie && authorization == "" && (c.FullPath() == "/api"+routineAuthorizationPath || c.FullPath() == "/api"+coordinationAuthorizationPath) &&
+		c.Request.Method == http.MethodPost && localRoutineRequest(c) {
 		c.Next()
 		return
 	}
@@ -697,7 +705,7 @@ func clientCredentialRoute(method, path string) bool {
 	case http.MethodGet:
 		switch path {
 		case "/api/me", "/api/me/record-captures", "/api/me/main-conversation", "/api/me/task-approvals", "/api/clients", "/api/devices", "/api/hosts", "/api/hosts/:id", "/api/hosts/:id/workspace-bindings",
-			"/api/bots", "/api/bots/:id", "/api/bots/:id/settings-summary", "/api/bot-tasks", "/api/bot-requests",
+			"/api/bots", "/api/bots/:id", "/api/bots/:id/settings-summary", "/api/bots/:id/conversation-preferences", "/api/bot-tasks", "/api/bot-requests",
 			"/api/bots/:id/resource-grants", "/api/bots/:id/routines",
 			"/api/bots/:id/conversations", "/api/bots/:id/conversations/:conversation_id",
 			"/api/bots/:id/conversations/:conversation_id/delegated-tasks",
@@ -737,6 +745,8 @@ func clientCredentialRoute(method, path string) bool {
 			return true
 		case "/api/bots", "/api/bots/:id/routines", "/api/bots/:id/routines/:routine_id/runs",
 			"/api/bots/:id/conversations", "/api/bots/:id/conversations/:conversation_id/messages",
+			"/api/bots/:id/conversations/:conversation_id/delegated-tasks/stop",
+			"/api/bots/:id/conversations/:conversation_id/forks", "/api/bots/:id/conversations/:conversation_id/workspace-files",
 			"/api/bots/:id/conversations/:conversation_id/requests/:request_id/responses", "/api/bots/:id/conversations/:conversation_id/stop",
 			"/api/conversations", "/api/conversations/:id/messages", "/api/tasks", "/api/tasks/:id/actions", "/api/vault/secrets",
 			"/api/skill-imports/preview", "/api/skill-imports", "/api/skills/:id/actions", "/api/skills/:id/shares",
@@ -790,6 +800,7 @@ func clientCredentialRoute(method, path string) bool {
 			path == "/api/schedules/:id" || path == "/api/model-connections/:id" || path == "/api/me/main-conversation"
 	case http.MethodPatch:
 		return path == "/api/devices/:id" || path == "/api/goals/:id" || path == "/api/bots/:id" || path == "/api/bots/:id/model" ||
+			path == "/api/bots/:id/private-skills/:name" || path == "/api/bots/:id/memory-mode" || path == "/api/bots/:id/conversations/:conversation_id/preferences" ||
 			path == "/api/bots/:id/routines/:routine_id/enabled" ||
 			path == "/api/bots/:id/conversations/:conversation_id"
 	case http.MethodDelete:

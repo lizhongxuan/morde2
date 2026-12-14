@@ -6,6 +6,8 @@ export type OpenMausBotOutboxEntry = {
   clientMessageID: string;
   idempotencyKey: string;
   text: string;
+  delegated_bot_ids?: string[];
+  workspace_file?: import('./openmausbot-attachment').WorkspaceReference;
   state: OpenMausBotOutboxState;
   createdAt: number;
   sendingAt?: number;

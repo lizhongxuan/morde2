@@ -102,7 +102,7 @@ export interface BotMessageRouteDeps {
   acceptDirectSend(input: DirectSendInput, guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>): Promise<DirectSendReceipt>;
   directSendRefusal(botId: string, threadId: string): { status: number; body: Record<string, unknown> } | null;
   startTurn(botId: string, text: string, opts?: {
-    threadId?: string; replyTo?: Message; sendId?: string; sender?: ResolvedSender; trigger?: UsageTrigger; relayed?: boolean; mordeModelCapability?: string; mordeResourceCapability?: string;
+    threadId?: string; replyTo?: Message; sendId?: string; sender?: ResolvedSender; trigger?: UsageTrigger; relayed?: boolean; mordeModelCapability?: string; mordeDelegationRequested?: boolean; mordeResourceCapability?: string;
     dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
   }): Promise<Message>;
   /** Retry on a line a caller sent through the Bot API, run as that call ran (bot-api-host.ts); null for any other line. */
@@ -450,6 +450,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
           ...(mordeModelCapability ? { mordeModelCapability } : {}),
+          ...(auth.kind === "loopback" && auth.mordeBridge && mordeModelCapability?.startsWith("morde-model-cap-v1.") &&
+            req.headers["x-morde-delegation-requested"] === "1" ? { mordeDelegationRequested: true } : {}),
           ...(mordeResourceCapability ? { mordeResourceCapability } : {}),
           personPresent, admin: owners.admin(auth), ...(followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),

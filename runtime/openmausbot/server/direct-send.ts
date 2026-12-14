@@ -11,6 +11,7 @@ export interface DirectSendInput {
   text: string;
   /** Ephemeral authorization supplied by Morde's internal bridge; never persisted with the message or queue. */
   mordeModelCapability?: string;
+  mordeDelegationRequested?: boolean;
   /** Ephemeral, per-send authorization; never persisted with the message or queue. */
   mordeResourceCapability?: string;
   sendId?: string;

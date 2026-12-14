@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"morde/server/internal/app"
 )
 
 func TestOpenMausBotSettingsSnapshotProjectsOnlySafeBotOwnedFields(t *testing.T) {
@@ -133,5 +135,41 @@ func TestOpenMausBotSettingsPathAndMethodAllowlist(t *testing.T) {
 				t.Fatalf("allowlist accepted=%t, expected %t for %s %s", got, test.valid, test.method, test.path)
 			}
 		})
+	}
+}
+
+func TestOpenMausBotSettingsSkillRequiresIndependentReadback(t *testing.T) {
+	const base = "/api/bots/" + openMausBotMessageTestBot
+	for _, changed := range []bool{false, true} {
+		manager, _ := newOpenMausBotMessageTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case base + "/private-skills/review":
+				var req struct {
+					Enabled  *bool
+					Revision string
+				}
+				if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&req) != nil || req.Enabled == nil || *req.Enabled || req.Revision != strings.Repeat("a", 64) {
+					t.Error("unexpected skill update")
+				}
+				writeOpenMausBotJSON(w, 200, `{"ok":true}`)
+			case base:
+				writeOpenMausBotJSON(w, 200, `{"bot":{"id":"`+openMausBotMessageTestBot+`"}}`)
+			case base + "/skills":
+				status := `true,"revision":"` + strings.Repeat("a", 64)
+				if changed {
+					status = `false,"revision":"` + strings.Repeat("b", 64)
+				}
+				writeOpenMausBotJSON(w, 200, `{"skills":[{"name":"review","origin":"private","enabled":`+status+`"}],"library":[]}`)
+			case base + "/memory/capacity":
+				writeOpenMausBotJSON(w, 200, `{"index":{"bytes":0}}`)
+			default:
+				t.Error("unexpected upstream request")
+				http.NotFound(w, r)
+			}
+		}))
+		err := manager.SetOpenMausBotSkill(context.Background(), openMausBotMessageTestOwner, openMausBotMessageTestBot, app.OpenMausBotSettingsSkill{Name: "review", Revision: strings.Repeat("a", 64)})
+		if (err == nil) != changed {
+			t.Fatalf("readback changed=%v error=%v", changed, err)
+		}
 	}
 }

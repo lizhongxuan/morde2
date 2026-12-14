@@ -271,12 +271,18 @@ export function prepareOpenMausBot(environment = process.env, options = {}) {
     OMB_LOOPBACK_TRUST: 'service',
     OMB_MORDE_MANAGED: '1',
     OMB_MORDE_BRIDGE_TOKEN: bridgeToken,
+    OMB_MORDE_BRIDGE_ROTATION: '1',
     OMB_OFF_THE_GRID: '1',
     OMB_TELEMETRY: '0',
     OMB_DAILY_CHECKIN: '0',
     NODE_DISABLE_COMPILE_CACHE: '1',
   };
   if (modelGatewayURL) {
+    const ownerID = environment.OMB_MORDE_OWNER_ID;
+    if (ownerID !== undefined) {
+      if (!/^u[a-z0-9]{7}$/.test(ownerID)) throw new Error('Invalid Morde model owner');
+      childEnvironment.OMB_MORDE_OWNER_ID = ownerID;
+    }
     childEnvironment.OMB_MORDE_MODEL_GATEWAY_URL = modelGatewayURL;
     childEnvironment.OMB_MORDE_MODEL_IDS = modelIDs.join(',');
   }

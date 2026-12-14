@@ -8,9 +8,13 @@ import { ApiError } from '../api/client';
 import { nextOutboxRecovery, openMausBotMessageOutbox, openMausBotOutboxScope, recoverStaleOpenMausBotSendingEntries } from '../app/openmausbot-message-outbox';
 import { getOpenMausBotSettingsSummary } from '../app/openmausbot-settings-api';
 import { ToastNoticeCenter, ToastProvider } from '../app/toast';
+import { forkConversation, saveConversationPreferences, listConversationPreferences } from '../app/openmausbot-conversation-actions';
 import { BotAssistant } from './BotAssistant';
 
 const auth = vi.hoisted(() => ({ user: { id: 'user-a', name: 'User A' } }));
+vi.mock('../app/openmausbot-conversation-actions', () => ({
+  listConversationPreferences: vi.fn(), saveConversationPreferences: vi.fn(), forkConversation: vi.fn(),
+}));
 vi.mock('../app/auth', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('../app/openmausbot-api', () => ({
   listOpenMausBots: vi.fn(), createOpenMausBot: vi.fn(), updateOpenMausBot: vi.fn(), updateOpenMausBotModel: vi.fn(),
@@ -59,6 +63,7 @@ beforeEach(() => {
   auth.user = { id: 'user-a', name: 'User A' };
   vi.stubGlobal('indexedDB', new IDBFactory());
   localStorage.clear();
+  vi.mocked(listConversationPreferences).mockResolvedValue({ items: [] });
   vi.mocked(listOpenMausBots).mockResolvedValue({ items: [botA, botB] });
   vi.mocked(listOpenMausBotConversations).mockImplementation(async (botID) => ({ items: botID === botA.id ? [chatA, chatA2] : [chatB] }));
   vi.mocked(listOpenMausBotMessages).mockResolvedValue({ items: [], deliveries: [], has_more: false, active_leaf_id: null, active_client_message_id: null });
@@ -126,8 +131,10 @@ describe('Bot conversation drafts', () => {
       const a = within(viewA.container);
       await a.findByRole('heading', { name: 'A1' });
       await user.type(a.getByLabelText('消息内容'), 'synthetic delayed send');
-      await user.click(a.getByRole('button', { name: '发送' }));
-      await waitFor(() => expect(sendOpenMausBotMessage).toHaveBeenCalledTimes(1));
+      const send = a.getByRole('button', { name: '发送' });
+      await waitFor(() => expect(send).toBeEnabled());
+      await user.click(send);
+      await waitFor(() => expect(sendOpenMausBotMessage).toHaveBeenCalledTimes(1), { timeout: 4000 });
 
       const viewB = renderAssistant();
       const b = within(viewB.container);
@@ -551,5 +558,74 @@ describe('Bot conversation drafts', () => {
     await waitFor(async () => expect(await openMausBotMessageOutbox.read(openMausBotOutboxScope('user-a')))
       .toEqual([expect.objectContaining({ text: 'pending while leaving', state: 'pending' })]));
     expect(sendOpenMausBotMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Conversation actions', () => {
+  it('reads server marks and restores an archived conversation before sending', async () => {
+    const user = userEvent.setup();
+    vi.mocked(listConversationPreferences).mockResolvedValue({ items: [
+      { conversation_id: chatA.id, mark: 'archived', participant_bot_ids: [] },
+      { conversation_id: chatA2.id, mark: 'pinned', participant_bot_ids: [] },
+    ] });
+    vi.mocked(saveConversationPreferences).mockResolvedValue({ conversation_id: chatA.id, mark: 'none', participant_bot_ids: [] });
+    renderAssistant();
+    await screen.findByText('置顶 · A2');
+    expect(screen.queryByLabelText('消息内容')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '恢复对话' }));
+    await screen.findByLabelText('消息内容');
+    expect(saveConversationPreferences).toHaveBeenCalledWith(expect.objectContaining({
+      botID: botA.id, conversationID: chatA.id, patch: { mark: 'none' },
+    }), expect.anything());
+    await user.click(screen.getByLabelText('更多对话操作'));
+    await user.click(screen.getByText('归档对话'));
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(saveConversationPreferences).toHaveBeenCalledTimes(1);
+  });
+
+  it('only adds the selected collaborators to an editable draft', async () => {
+    const user = userEvent.setup();
+    vi.mocked(saveConversationPreferences).mockResolvedValue({ conversation_id: chatA.id, mark: 'none', participant_bot_ids: [botB.id] });
+    renderAssistant();
+    await user.type(await screen.findByLabelText('消息内容'), 'original');
+    await user.click(screen.getByRole('button', { name: 'Bot 协作' }));
+    await user.click(screen.getByRole('checkbox', { name: /Bot B/u }));
+    await user.click(screen.getByRole('button', { name: '保存并加入草稿' }));
+    await waitFor(() => expect(screen.getByLabelText('消息内容')).toHaveValue('original\n请在授权范围内邀请 "Bot B" 协作，核对各自的结果后汇总回复。'));
+    expect(sendOpenMausBotMessage).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Bot 协作' }));
+    expect(screen.getByRole('checkbox', { name: /Bot B/u })).toBeChecked();
+  });
+
+  it('reuses the same fork request after a lost receipt and selects the returned conversation', async () => {
+    const user = userEvent.setup();
+    const branch = { ...chatA, id: 'c1234567', title: 'Forked' };
+    vi.mocked(forkConversation).mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async () => {
+      vi.mocked(listOpenMausBotConversations).mockResolvedValue({ items: [branch, chatA, chatA2] });
+      return branch;
+    });
+    renderAssistant();
+    await user.click(await screen.findByLabelText('更多对话操作'));
+    await user.click(screen.getByText('从最新消息创建分支'));
+    await user.click(await screen.findByRole('button', { name: '重试创建分支' }));
+    await screen.findByRole('heading', { name: 'Forked' });
+    expect(vi.mocked(forkConversation).mock.calls[0]?.[0]).toEqual(vi.mocked(forkConversation).mock.calls[1]?.[0]);
+    expect(vi.mocked(forkConversation).mock.calls[0]?.[0].conversationID).toBe(chatA.id);
+  });
+
+  it('restores a separate reading position for each conversation', async () => {
+    const user = userEvent.setup();
+    renderAssistant();
+    await screen.findByRole('heading', { name: 'A1' });
+    const log = screen.getByRole('log');
+    Object.defineProperties(log, { scrollHeight: { value: 1500 }, clientHeight: { value: 300 } });
+    log.scrollTop = 142;
+    fireEvent.scroll(log);
+    await user.click(screen.getByRole('button', { name: /A2/u }));
+    await screen.findByRole('heading', { name: 'A2' });
+    expect(log.scrollTop).toBe(1500);
+    await user.click(screen.getByRole('button', { name: /A1/u }));
+    await screen.findByRole('heading', { name: 'A1' });
+    expect(log.scrollTop).toBe(142);
   });
 });

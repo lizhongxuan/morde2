@@ -66,6 +66,8 @@ type OpenMausBotDelegatedTask struct {
 	Evidence           []OpenMausBotTaskEvidence
 	EvidenceTruncated  bool
 	CanStop            bool
+	StopGuard          string
+	target             OpenMausBotDelegationTarget
 	StopUnavailableWhy string
 }
 
@@ -645,6 +647,15 @@ func (s *OpenMausBotService) ListDelegatedTasks(ctx context.Context, principal i
 		if associated {
 			item.DetailsAvailable = true
 			item.StatusConsistent = child.Handoff != nil && delegatedState(child.Handoff.State) == item.State
+			if control, ok := s.runtime.(OpenMausBotDelegationControl); ok && child.Busy && item.StatusConsistent && item.State == OpenMausBotDelegationWorking && validateConversationPrincipal(principal, identity.ScopeTaskControl) == nil {
+				target := OpenMausBotDelegationTarget{BotID: collaborator.RuntimeID, ThreadID: child.ThreadID, ParentBotID: parent.RuntimeID, ParentThreadID: conversation.RuntimeID, DelegationID: item.DelegationID}
+				if guard, guardErr := control.CheckOpenMausBotDelegation(ctx, principal.UserID, target, ""); guardErr == nil && ValidOpenMausBotDigest(guard) {
+					item.CanStop = true
+					item.StopGuard = guard
+					item.StopUnavailableWhy = ""
+					item.target = target
+				}
+			}
 			if title := boundedOpenMausBotTaskText(child.Title, 512); title != "" {
 				item.Title = title
 			}
@@ -899,4 +910,56 @@ func unixMilliIfPositive(value int64) time.Time {
 		return time.Time{}
 	}
 	return time.UnixMilli(value).UTC()
+}
+
+type OpenMausBotDelegationTarget struct {
+	BotID          string `json:"botId"`
+	ThreadID       string `json:"threadId"`
+	ParentBotID    string `json:"parentBotId"`
+	ParentThreadID string `json:"parentThreadId"`
+	DelegationID   string `json:"delegationId"`
+}
+
+// An empty guard reads the active target. A non-empty guard must match atomically at interruption.
+type OpenMausBotDelegationControl interface {
+	CheckOpenMausBotDelegation(context.Context, string, OpenMausBotDelegationTarget, string) (string, error)
+}
+
+func ValidOpenMausBotDigest(value string) bool {
+	return len(value) == 64 && strings.Trim(value, "abcdef0123456789") == ""
+}
+
+type StopOpenMausBotDelegationCommand struct {
+	BotID, ConversationID, CollaboratorBotID, DelegationID, Guard string
+}
+
+func (s *OpenMausBotService) StopDelegation(ctx context.Context, principal identity.Principal, cmd StopOpenMausBotDelegationCommand) error {
+	if err := validateConversationPrincipal(principal, identity.ScopeTaskControl); err != nil {
+		return err
+	}
+	if !ValidOpenMausBotDigest(cmd.Guard) || !validOpenMausBotRequestID(cmd.DelegationID) || !domain.ValidBotProfileID(cmd.CollaboratorBotID) {
+		return domain.InvalidArgument("delegation", "Invalid delegation target")
+	}
+	page, err := s.ListDelegatedTasks(ctx, principal, cmd.BotID, cmd.ConversationID)
+	if err != nil {
+		return err
+	}
+	var matches []OpenMausBotDelegatedTask
+	for _, item := range page.Items {
+		if item.DelegationID == cmd.DelegationID {
+			matches = append(matches, item)
+		}
+	}
+	control, ok := s.runtime.(OpenMausBotDelegationControl)
+	if !ok || len(matches) != 1 || !matches[0].CanStop || matches[0].StopGuard != cmd.Guard || matches[0].CollaboratorBotID != cmd.CollaboratorBotID {
+		return domain.NewError(domain.CodeConflict, "Delegation is no longer active")
+	}
+	guard, err := control.CheckOpenMausBotDelegation(ctx, principal.UserID, matches[0].target, cmd.Guard)
+	if err != nil {
+		return openMausBotUnavailable(err)
+	}
+	if guard != cmd.Guard {
+		return domain.NewError(domain.CodeConflict, "Delegation stop was not confirmed")
+	}
+	return nil
 }

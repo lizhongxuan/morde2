@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isMordeManagedRuntime } from "../morde-managed.ts";
 
 import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-usage.ts";
 import type { AppConfig } from "../config.ts";
@@ -9,7 +10,7 @@ import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
 import { readDepartmentSkills } from "../department-skills.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, skillImportSummary } from "../skill-folder.ts";
 import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";import {
-  installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill, scanSkillText, setSkillEnabled,
+  changeManagedSkill, managedPrivateSkills, installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill, scanSkillText, setSkillEnabled,
   type SkillListing, type StagedSkillWrite,
 } from "../skills.ts";
 import type { BotRecord, Store } from "../store.ts";
@@ -58,10 +59,25 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       }
       return json(res, 201, { installed });
     }
+    m = path.match(/^\/api\/bots\/([\w-]+)\/private-skills\/([a-z0-9-]{1,64})$/);
+    if (m && method === "PATCH" && isMordeManagedRuntime()) {
+      if (auth.kind !== "loopback" || url.search) return json(res, 403, { error: "Local service only" });
+      const input = z.strictObject({ revision: z.string().regex(/^[a-f0-9]{64}$/), enabled: z.boolean() }).safeParse(await readBody(req));
+      if (!input.success) return json(res, 400, { error: "Expected a skill revision and enabled flag" });
+      const bot = store.bot(m[1]);
+      if (!bot || bot.busy || bot.tasks?.some(task => task.busy) ||
+          !changeManagedSkill(bot.id, m[2]!, input.data.revision, input.data.enabled)) {
+        return json(res, 409, { error: "Skill cannot be changed" });
+      }
+      return json(res, 200, { ok: true });
+    }
     m = path.match(/^\/api\/bots\/([\w-]+)\/skills$/);
     if (m && method === "GET") {
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (isMordeManagedRuntime() && auth.kind === "loopback" && !url.search) {
+        return json(res, 200, { skills: managedPrivateSkills(bot.id), library: [] });
+      }
       // The thread names a folder on disk: only one of this bot's own threads may pick it.
       const asked = url.searchParams.get("threadId");
       const threadId = asked && store.taskByThread(bot.id, asked) ? asked : bot.threadId;

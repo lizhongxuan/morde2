@@ -57,6 +57,7 @@ const routineRequests = [];
 const chatAttempts = [];
 const chatReceipts = new Map();
 const chatMessages = new Map();
+const attachmentSmoke = require('./smoke-attachment.cjs').createAttachmentSmoke();
 const answers = [];
 const subscriptions = new Map();
 const badCursors = [];
@@ -149,9 +150,11 @@ async function proxyManagedAPI(request, response, url) {
   else request.pipe(upstream);
 }
 
+const paused = new Set();
+const conversationMarks = new Map();
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', 'http://127.0.0.1');
-  if (delegationMode && (url.pathname === '/api/bot-tasks' || url.pathname === '/api/bot-tasks/timeline' || url.pathname.endsWith('/delegated-tasks'))) {
+  if (delegationMode && (url.pathname === '/api/bot-tasks' || url.pathname === '/api/bot-tasks/timeline' || url.pathname.endsWith('/delegated-tasks') || url.pathname.endsWith('/delegated-tasks/stop'))) {
     return proxyManagedAPI(request, response, url);
   }
   if (managed && /^\/api\/(capabilities|auth|me|bots|bot-tasks|bot-requests|available-models)(?:\/|$)/u.test(url.pathname)) {
@@ -162,7 +165,7 @@ const server = createServer(async (request, response) => {
     response.end(JSON.stringify(body));
   };
   if (url.pathname === '/api/capabilities') return json({ service_instance_id: serviceInstanceID, api_version: '1', hub_version: null,
-    event_version: null, minimum_client_version: null, supported_features: ['password_login', 'client_installations', 'ordered_client_login', 'available_models', 'model_gateway', 'openmausbot_model_write'], default_max_request_bytes: 1048576 });
+    event_version: null, minimum_client_version: null, supported_features: ['password_login', 'client_installations', 'ordered_client_login', 'available_models', 'model_gateway', 'openmausbot_model_write', ...(!managed && !delegationMode ? ['openmausbot_delegation_write'] : [])], default_max_request_bytes: 1048576 });
   if (url.pathname === '/api/auth/client-login' || url.pathname === '/api/auth/client-web-session') return json({ installation_id: 'i1234567',
     client_credential: 'synthetic-client-credential', client_expires_at: future, sync_credential: 'synthetic-sync-credential', sync_expires_at: future,
     web_session_credential: 'synthetic-web-session', web_session_expires_at: future, web_session_host_frame_source: 'https://*.hosts.example.test' });
@@ -219,12 +222,34 @@ const server = createServer(async (request, response) => {
     botModels.set(id, selection.model);
     return json({ bot: { id, modelSelection: selection } });
   }
+  const skillRoute = url.pathname.match(/^\/api\/bots\/([^/]+)\/private-skills\/release-notes$/u);
+  if (skillRoute && request.method === 'PATCH') {
+    const botID = skillRoute[1];
+    const body = await readJSON(request);
+    if (body.enabled !== paused.has(botID) || body.revision !== (paused.has(botID) ? 'b' : 'a').repeat(64)) return json({}, 409);
+    if (body.enabled) paused.delete(botID); else paused.add(botID);
+    response.writeHead(204);
+    return response.end();
+  }
   const settingsRoute = url.pathname.match(/^\/api\/bots\/([^/]+)\/settings-summary$/u);
   if (settingsRoute) {
     const bot = syntheticBots.find((item) => item.id === settingsRoute[1]);
     if (!bot) return json({ error: { code: 'not_found' } }, 404);
-    return json({ bot_id: bot.id, display_name: bot.name, model_id: botModels.get(bot.id) ?? 'p1234567', skills: [], skills_complete: true,
+    return json({ bot_id: bot.id, display_name: bot.name, model_id: botModels.get(bot.id) ?? 'p1234567', skills: [{ name: 'release-notes', enabled: !paused.has(bot.id), revision: (paused.has(bot.id) ? 'b' : 'a').repeat(64) }], skills_complete: true,
       memory_index_bytes: 0, tools: [], tools_available: false, tools_blocked_by: ['T09', 'T10'] });
+  }
+  if (!managed && !delegationMode && await attachmentSmoke.handle(request, url, json, readJSON)) return;
+  const prefs = url.pathname.match(/^\/api\/bots\/([^/]+)\/conversation-preferences$/u);
+  if (prefs && request.method === 'GET') return json({ items: Array.from(conversationMarks.values())
+    .filter(row => row.bot === prefs[1]).map(row => row.entry) });
+  const preference = url.pathname.match(/^\/api\/bots\/([^/]+)\/conversations\/([^/]+)\/preferences$/u);
+  if (preference && request.method === 'PATCH') {
+    const [, bot, id] = preference;
+    if (!conversationsByBot.get(bot)?.some(item => item.id === id)) return json({}, 404);
+    const entry = { conversation_id: id, mark: 'none', participant_bot_ids: [],
+      ...conversationMarks.get(id)?.entry, ...await readJSON(request) };
+    conversationMarks.set(id, { bot, entry });
+    return json(entry);
   }
   const grantsRoute = url.pathname.match(/^\/api\/bots\/([^/]+)\/resource-grants$/u);
   if (grantsRoute) return json({ bot_id: grantsRoute[1], items: [] });
@@ -293,7 +318,8 @@ const server = createServer(async (request, response) => {
       }
       if (!receipt.transcriptVisible) {
         chatMessages.get(`${botID}:${conversationID}`).push({ id: `message_${body.client_message_id}`, role: 'user', kind: 'text',
-          text: body.text, client_message_id: body.client_message_id, delivery_state: 'accepted' });
+          text: body.text, client_message_id: body.client_message_id, delivery_state: 'accepted',
+          ...(body.workspace_file && { workspace_file: body.workspace_file }) });
         receipt.transcriptVisible = true;
       }
       return json(receipt.response, 202);
@@ -516,6 +542,18 @@ async function exerciseDelegationReports(page) {
     const detail = tasks.getByRole('article', { name: '任务详情' });
     await detail.locator('.bot-task-detail-meta').filter({ hasText: name }).waitFor();
     await detail.getByRole('link', { name: '打开关联对话' }).waitFor();
+    if (delegationAction === 'interrupt') {
+      const stop = detail.getByRole('button', { name: '停止本次委派' });
+      await stop.click();
+      await detail.getByRole('button', { name: '取消', exact: true }).click();
+      await stop.click();
+      const response = page.waitForResponse(r => r.url().endsWith('/delegated-tasks/stop'));
+      await detail.getByRole('button', { name: '确认停止委派' }).click();
+      assert.equal((await response).status(), 204);
+      assert.equal(managedResponses.filter(([path]) => path.endsWith('/delegated-tasks/stop')).length, 1);
+      process.stdout.write('PASS managed desktop: cancel then stop one exact delegation\n');
+      return;
+    }
     const trace = detail.getByRole('region', { name: '执行过程' });
     const tools = trace.getByRole('button', { name: /仅看工具/u });
     await tools.click();
@@ -596,6 +634,51 @@ async function exerciseManagedActions(page) {
   process.stdout.write('PASS managed desktop: question, verified history, exact stop, prior conversation intact\n');
 }
 
+async function exerciseSettingsAndPreferences(page, reopen) {
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog');
+  const toggle = reopen ? '启用记忆' : '停用记忆';
+  const menu = page.getByLabel('更多对话操作');
+  const pinned = page.locator('.omb-conversation-item[aria-current]').filter({ hasText: '置顶 ·' });
+  if (reopen) await pinned.waitFor();
+  await button('Bot 设置').click();
+  await button(toggle).click();
+  await button('确认' + toggle).click();
+  await button(reopen ? '停用记忆' : '启用记忆').waitFor();
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await button('Bot 协作').click();
+  const partner = dialog.getByRole('checkbox', { name: /研究助手/u });
+  if (reopen) {
+    assert.ok(await partner.isChecked());
+    await button('保存名单').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await menu.click();
+    await button('归档对话').click();
+    await button('确认归档').click();
+    await button('恢复对话').click();
+    await page.getByLabel('消息内容').waitFor();
+    await menu.click();
+    const response = page.waitForResponse(r => r.url().endsWith('/forks'));
+    await button('从最新消息创建分支').click();
+    assert.equal((await response).status(), 201);
+    await page.waitForFunction(() => document.querySelectorAll('.omb-conversation-item').length === 3);
+    await page.locator('.omb-message-row').filter({ hasText: 'Synthetic offline delivery' }).waitFor();
+    assert.equal(managedAttempts.length, 0);
+    process.stdout.write('PASS managed desktop: new installation reads settings, collaboration, pin, archive, restore and fork\n');
+  } else {
+    await partner.check();
+    await button('保存并加入草稿').click();
+    await dialog.waitFor({ state: 'hidden' });
+    const input = page.getByLabel('消息内容');
+    assert.match(await input.inputValue(), /研究助手/u);
+    await input.fill('');
+    await menu.click();
+    await button('置顶对话').click();
+    await pinned.waitFor();
+    process.stdout.write('PASS managed desktop: memory readback, draft only and pin\n');
+  }
+}
+
 async function exerciseManagedBots(app, page) {
   const nav = page.getByRole('navigation', { name: '工作导航' });
   const messageRows = page.locator('.omb-message-row');
@@ -657,6 +740,7 @@ async function exerciseManagedBots(app, page) {
       assert.equal(await messageRows.count(), 2);
     }
   }
+  await exerciseSettingsAndPreferences(page, false);
   const collision = '相同身份的不同消息';
   const sentBefore = managedAttempts.length;
   nextManagedFault = 'conflict';
@@ -750,6 +834,7 @@ async function main() {
         assert.equal(await rows.filter({ hasText: '代码助手 · 离线交付' }).count(), 1);
         assert.equal(managedAttempts.length, 0);
         await confirmModel(portalPage, 'p7654321');
+        await exerciseSettingsAndPreferences(portalPage, true);
         process.stdout.write('PASS managed desktop: durable reply after exit without resubmission\n');
       } else {
         await exerciseManagedBots(app, portalPage);
@@ -758,6 +843,11 @@ async function main() {
       return;
     }
 
+    if (process.argv[2] === '--attachment') {
+      dropNextChatReceipt = false;
+      await attachmentSmoke.exercise(portalPage, routineBotID, alphaConversationID, chatAttempts, chatMessages, syntheticBots);
+      return;
+    }
     await portalPage.goto(`${portalOrigin}/goals?view=monitors`);
     const monitorPage = portalPage.locator('.om-capability-page');
     const monitorAlert = monitorPage.locator('[role="alert"]');
@@ -893,6 +983,15 @@ async function main() {
     await alphaConversation.waitFor({ timeout: 10000 });
     const composer = portalPage.getByLabel('消息内容');
     const sendButton = portalPage.getByRole('button', { name: '发送', exact: true });
+    await portalPage.getByRole('button', { name: 'Bot 设置', exact: true }).click();
+    const options = portalPage.getByRole('dialog', { name: 'Bot 设置' });
+    for (const action of ['暂停技能', '恢复技能']) {
+      await options.getByRole('button', { name: action + ' release-notes' }).click();
+      await options.getByRole('button', { name: '确认' + action }).click();
+    }
+    await options.getByRole('button', { name: '暂停技能 release-notes' }).waitFor();
+    await options.getByRole('button', { name: '取消', exact: true }).click();
+    process.stdout.write('PASS private skill pause, resume and readback\n');
     const modelPicker = portalPage.getByRole('combobox', { name: 'Bot 默认模型' });
     await confirmModel(portalPage, 'p1234567');
     await modelPicker.selectOption('p7654321');
@@ -987,6 +1086,7 @@ async function main() {
     await alphaConversation.getByText('置顶 · Alpha 会话').waitFor({ timeout: 4000 });
     await more.click();
     await portalPage.getByRole('button', { name: '归档对话' }).click();
+    await portalPage.getByRole('button', { name: '确认归档' }).click();
     await portalPage.getByRole('heading', { name: '已归档' }).waitFor({ timeout: 4000 });
     await more.click();
     await portalPage.getByRole('button', { name: '取消归档' }).click();
@@ -1148,6 +1248,7 @@ async function main() {
     assert.doesNotMatch(await refusedRow.innerText(), /synthetic internal protocol detail/u);
     assert.equal(chatReceipts.size, beforeFull + 1);
     assert.deepEqual(badCursors, []);
+    await attachmentSmoke.exercise(portalPage, botID, conversationID, chatAttempts, chatMessages, syntheticBots);
     process.stdout.write('PASS actual Electron Portal: 13 layouts, 2 Bots × 2 conversations, scoped questions, shared task filter, error recovery, durable message retry, queue full, 503 recovery via event resync and ID conflict, Bot isolation, empty catalog, model switch/reload/refusal, routines/task projection, and notifications\n');
   } catch (error) {
     if (managed || delegationMode) process.stderr.write(JSON.stringify(managedResponses.slice(-12).map(([path, status]) => [path.split('/')[2], status])) + '\n');

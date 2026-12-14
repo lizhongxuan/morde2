@@ -736,4 +736,10 @@ describe('AssistantVoiceInput', () => {
     });
     expect(onTranscript).not.toHaveBeenCalled();
   });
+
+  it('keeps the Bot composer local if the desktop bridge is missing', () => {
+    render(<AssistantVoiceInput requireNative compact onTranscript={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '语音输入不可用' }));
+    expect(FakeRecognition.latest).toBeNull();
+  });
 });

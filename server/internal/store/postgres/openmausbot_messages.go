@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,7 +28,8 @@ const (
 
 const openMausBotMessageDeliveryColumns = `owner_id,bot_id,conversation_id,client_message_id,idempotency_key,
 send_id,content,state,queued,COALESCE(runtime_message_id,''),COALESCE(queue_id,''),created_at,updated_at,
-dispatch_state,dispatch_attempts,COALESCE(dispatch_lease_token,''),dispatch_lease_expires_at,next_dispatch_at`
+dispatch_state,dispatch_attempts,COALESCE(dispatch_lease_token,''),dispatch_lease_expires_at,next_dispatch_at,
+(cardinality(delegated_bot_ids)>0 AND delegated_revoked_at IS NULL)`
 
 const openMausBotMessageDeliverySummaryColumns = `owner_id,bot_id,conversation_id,client_message_id,idempotency_key,
 send_id,state,queued,COALESCE(runtime_message_id,''),COALESCE(queue_id,''),created_at,updated_at`
@@ -36,6 +38,20 @@ var _ app.OpenMausBotMessageStore = (*Store)(nil)
 
 func (s *Store) ReserveOpenMausBotMessage(ctx context.Context, ownerID, botID, conversationID, clientMessageID, idempotencyKey,
 	sendID, content string, requestHash []byte) (app.OpenMausBotMessageDelivery, bool, error) {
+	return s.reserveOpenMausBotMessage(ctx, ownerID, botID, conversationID, clientMessageID, idempotencyKey, sendID, content, requestHash, nil)
+}
+
+func (s *Store) ReserveOpenMausBotDelegatedMessage(ctx context.Context, ownerID string, cmd app.SendOpenMausBotMessageCommand, sendID string, requestHash []byte) (app.OpenMausBotMessageDelivery, bool, error) {
+	if len(cmd.DelegatedBotIDs) < 1 || len(cmd.DelegatedBotIDs) > 4 || cmd.WorkspaceFile != nil {
+		return app.OpenMausBotMessageDelivery{}, false, domain.InvalidArgument("delegated_bot_ids", "invalid message collaborators")
+	}
+	return s.reserveOpenMausBotMessage(ctx, ownerID, cmd.BotID, cmd.ConversationID, cmd.ClientMessageID, cmd.IdempotencyKey, sendID, cmd.Text, requestHash, cmd.DelegatedBotIDs)
+}
+
+// The request identity, current conversation roster and explicit consent for
+// this send are checked and committed in the same reservation transaction.
+func (s *Store) reserveOpenMausBotMessage(ctx context.Context, ownerID, botID, conversationID, clientMessageID, idempotencyKey,
+	sendID, content string, requestHash []byte, delegated []string) (app.OpenMausBotMessageDelivery, bool, error) {
 	if !validOpenMausBotMessageReservation(ownerID, botID, conversationID, clientMessageID, idempotencyKey, sendID, content, requestHash) {
 		return app.OpenMausBotMessageDelivery{}, false, domain.InvalidArgument("message", "OpenMausBot message reservation is invalid")
 	}
@@ -63,8 +79,10 @@ func (s *Store) ReserveOpenMausBotMessage(ctx context.Context, ownerID, botID, c
 	}
 
 	var conversationState string
-	if err := tx.QueryRow(ctx, `SELECT state FROM openmausbot_conversation_mappings
-WHERE owner_id=$1 AND bot_id=$2 AND conversation_id=$3 FOR UPDATE`, ownerID, botID, conversationID).Scan(&conversationState); errors.Is(err, pgx.ErrNoRows) {
+	var mark app.OpenMausBotConversationMark
+	var participants []string
+	if err := tx.QueryRow(ctx, `SELECT state,conversation_mark,participant_bot_ids FROM openmausbot_conversation_mappings
+WHERE owner_id=$1 AND bot_id=$2 AND conversation_id=$3 AND scope_key='' FOR UPDATE`, ownerID, botID, conversationID).Scan(&conversationState, &mark, &participants); errors.Is(err, pgx.ErrNoRows) {
 		return app.OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeNotFound, "conversation not found")
 	} else if err != nil {
 		return app.OpenMausBotMessageDelivery{}, false, fmt.Errorf("check OpenMausBot message conversation: %w", err)
@@ -112,17 +130,37 @@ ORDER BY client_message_id FOR UPDATE`, ownerID, conversationID, clientMessageID
 			return app.OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeIdempotencyConflict, "message identity was already used for a different request")
 		}
 		var storedHash []byte
-		if err := tx.QueryRow(ctx, `SELECT request_hash FROM openmausbot_message_deliveries
-WHERE owner_id=$1 AND conversation_id=$2 AND client_message_id=$3`, ownerID, conversationID, clientMessageID).Scan(&storedHash); err != nil {
+		var savedDelegates []string
+		if err := tx.QueryRow(ctx, `SELECT request_hash,delegated_bot_ids FROM openmausbot_message_deliveries
+WHERE owner_id=$1 AND conversation_id=$2 AND client_message_id=$3`, ownerID, conversationID, clientMessageID).Scan(&storedHash, &savedDelegates); err != nil {
 			return app.OpenMausBotMessageDelivery{}, false, fmt.Errorf("read OpenMausBot message request hash: %w", err)
 		}
-		if !bytes.Equal(storedHash, requestHash) {
+		if !bytes.Equal(storedHash, requestHash) || !slices.Equal(savedDelegates, delegated) {
 			return app.OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeIdempotencyConflict, "idempotency key was used for different message content")
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return app.OpenMausBotMessageDelivery{}, false, fmt.Errorf("commit OpenMausBot message replay: %w", err)
 		}
 		return value, true, nil
+	}
+	if mark == app.OpenMausBotConversationArchived {
+		return app.OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeConflict, "restore archived conversation before sending")
+	}
+	if len(delegated) > 0 {
+		for _, id := range delegated {
+			if id == botID || !slices.Contains(participants, id) {
+				return app.OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeForbidden, "collaborator not in current conversation")
+			}
+		}
+		var authorized int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT bot_id FROM openmausbot_bot_mappings
+          WHERE owner_id=$1 AND scope_key='' AND state='active' AND bot_id=ANY($2::text[]) ORDER BY bot_id FOR SHARE) b`, ownerID, delegated).Scan(&authorized)
+		if err != nil {
+			return app.OpenMausBotMessageDelivery{}, false, fmt.Errorf("lock selected collaborators: %w", err)
+		}
+		if authorized != len(delegated) {
+			return app.OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeForbidden, "collaborator unavailable")
+		}
 	}
 	if blockedByEarlierMessage {
 		var activeDeliveries int
@@ -147,10 +185,10 @@ WHERE owner_id=$1 AND bot_id=$2 AND conversation_id=$3
 	}
 	var value app.OpenMausBotMessageDelivery
 	value, err = scanOpenMausBotMessageDelivery(tx.QueryRow(ctx, `INSERT INTO openmausbot_message_deliveries
-(owner_id,bot_id,conversation_id,client_message_id,idempotency_key,send_id,content,request_hash,state,queued,dispatch_state)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+(owner_id,bot_id,conversation_id,client_message_id,idempotency_key,send_id,content,request_hash,state,queued,dispatch_state,delegated_bot_ids)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,coalesce($12::text[],'{}'))
 RETURNING `+openMausBotMessageDeliveryColumns,
-		ownerID, botID, conversationID, clientMessageID, idempotencyKey, sendID, content, requestHash, state, queued, dispatchState))
+		ownerID, botID, conversationID, clientMessageID, idempotencyKey, sendID, content, requestHash, state, queued, dispatchState, delegated))
 	if err != nil {
 		var postgresErr *pgconn.PgError
 		if errors.As(err, &postgresErr) && postgresErr.Code == "23505" {
@@ -268,7 +306,7 @@ JOIN LATERAL (
   ORDER BY delivery.created_at,delivery.client_message_id
   LIMIT 1
 ) AS head ON true
-WHERE (
+WHERE conversation.scope_key='' AND (
   (head.dispatch_state='pending' AND head.state='queued' AND head.next_dispatch_at<=clock_timestamp()) OR
   (head.dispatch_state='unknown' AND head.state='unknown' AND head.next_dispatch_at<=clock_timestamp()) OR
   (head.dispatch_state='claimed' AND head.dispatch_lease_expires_at<=clock_timestamp()) OR
@@ -587,7 +625,7 @@ func scanOpenMausBotMessageDelivery(row openMausBotMessageRow) (app.OpenMausBotM
 	err := row.Scan(&value.OwnerID, &value.BotID, &value.ConversationID, &value.ClientMessageID, &value.IdempotencyKey,
 		&value.SendID, &value.Content, &value.State, &value.Queued, &value.RuntimeMessageID, &value.QueueID,
 		&value.CreatedAt, &value.UpdatedAt, &value.DispatchState, &value.DispatchAttempts, &value.DispatchLeaseToken,
-		&leaseExpires, &value.NextDispatchAt)
+		&leaseExpires, &value.NextDispatchAt, &value.DelegationRequested)
 	if leaseExpires.Valid {
 		value.DispatchLeaseExpiresAt = leaseExpires.Time
 	} else {

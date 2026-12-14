@@ -226,7 +226,7 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 			instance.done = nil
 			instance.modelCatalogReady = false
 		default:
-			if err := m.verifyInstance(key, instance.state); err != nil {
+			if err := m.refreshBridgeBinding(key, instance); err != nil {
 				return nil, err
 			}
 			if time.Since(instance.checked) < openMausBotHealthRecheck {
@@ -261,14 +261,8 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 		return nil, err
 	}
 	if found && !portsAvailable(state.Port, state.WebhookPort) {
-		// A listening port alone is not evidence that the launcher ever
-		// initialized these directories. Check both before sending a token.
-		for _, role := range []string{"data", "home"} {
-			dir := filepath.Join(m.dataRoot, key, role)
-			marker, err := openMausBotOwnerMarker(dir)
-			if err != nil || marker != openMausBotOwnerDigest(dir, state) {
-				return nil, errors.New("OpenMausBot running instance directory ownership is unverified")
-			}
+		if _, err := m.rotationMarkers(key, state, true); err != nil {
+			return nil, err
 		}
 		if healthy, healthErr := m.instanceHealthy(state); healthErr == nil && healthy {
 			handler, handlerErr := NewOpenMausBotProxy(openMausBotAddress(state.Port), state.Capability)
@@ -295,7 +289,7 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 
 	// Start with no usable models. A stale runtime may start autonomous work
 	// during bootstrap; do not grant it model IDs until it passes the v2 probe.
-	handler, process, done, err := m.startInstance(state, key, nil)
+	handler, process, done, err := m.startInstance(state, userID, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +333,7 @@ func (m *OpenMausBotManager) runningStateForUser(userID string) (openMausBotInst
 		default:
 		}
 	}
-	if err := m.verifyInstance(openMausBotUserKey(userID), instance.state); err != nil {
+	if err := m.refreshBridgeBinding(openMausBotUserKey(userID), instance); err != nil {
 		return openMausBotInstanceState{}, false, err
 	}
 	if time.Since(instance.checked) >= openMausBotHealthRecheck {
@@ -416,13 +410,16 @@ func (m *OpenMausBotManager) readOrCreateState(key string) (openMausBotInstanceS
 	return state, false, nil
 }
 
-func (m *OpenMausBotManager) startInstance(state openMausBotInstanceState, key string, modelIDs []string) (http.Handler, *os.Process, <-chan struct{}, error) {
+func (m *OpenMausBotManager) startInstance(state openMausBotInstanceState, userID string, modelIDs []string) (http.Handler, *os.Process, <-chan struct{}, error) {
 	if !portsAvailable(state.Port, state.WebhookPort) {
 		return nil, nil, nil, errors.New("OpenMausBot instance ports are occupied")
 	}
 	command := exec.Command(m.nodeBinary, m.launcher)
 	command.Dir = m.projectRoot
-	command.Env = m.commandEnvironment(state, key, modelIDs)
+	command.Env = m.commandEnvironment(state, openMausBotUserKey(userID), modelIDs)
+	if m.modelGatewayURL != "" {
+		command.Env = append(command.Env, "OMB_MORDE_OWNER_ID="+userID)
+	}
 	command.Stdin = nil
 	command.Stdout = io.Discard
 	command.Stderr = io.Discard
@@ -830,7 +827,7 @@ func installOpenMausBotFile(path string, contents []byte, replace bool) error {
 		return err
 	}
 	// Reserve new state without overwriting an existing binding. Only replace
-	// a validated directory marker during a locked cold restart.
+	// a validated directory marker during a locked rotation.
 	if replace {
 		err = os.Rename(temporaryPath, path)
 	} else {

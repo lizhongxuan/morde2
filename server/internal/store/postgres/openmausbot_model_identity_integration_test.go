@@ -159,8 +159,8 @@ func TestPostgresOpenMausBotModelCapabilityUsesAuthorizedBudget(t *testing.T) {
 		t.Fatalf("synthetic Bot capability is not bound to the expected turn: %v", err)
 	}
 
-	request := func(callID string) *http.Request {
-		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"synthetic request"}],"max_tokens":100}`, connection.ID)
+	request := func(callID, extra string) *http.Request {
+		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"synthetic request"}]%s}`, connection.ID, extra)
 		req := httptest.NewRequest(http.MethodPost, "/api/model/v1/chat/completions", strings.NewReader(body))
 		req.Host = "portal.example.test"
 		req.RemoteAddr = "127.0.0.1:12345"
@@ -171,7 +171,7 @@ func TestPostgresOpenMausBotModelCapabilityUsesAuthorizedBudget(t *testing.T) {
 	}
 
 	// The same model, database and budget succeed with a real synthetic login.
-	control := request("bot-model-session-control-001")
+	control := request("bot-model-session-control-001", `,"max_tokens":100`)
 	control.AddCookie(&http.Cookie{Name: "ch_portal", Value: login.Credential})
 	controlResponse := httptest.NewRecorder()
 	router.ServeHTTP(controlResponse, control)
@@ -180,8 +180,8 @@ func TestPostgresOpenMausBotModelCapabilityUsesAuthorizedBudget(t *testing.T) {
 	}
 
 	// A capability for an authorized Bot turn should also pass the real model
-	// gateway and ledger. This assertion currently exposes the identity defect.
-	botRequest := request("bot-model-capability-001")
+	// gateway and ledger.
+	botRequest := request("bot-model-capability-001", `,"max_tokens":100`)
 	botRequest.Header.Set("Authorization", "Bearer "+token)
 	botResponse := httptest.NewRecorder()
 	router.ServeHTTP(botResponse, botRequest)
@@ -208,6 +208,59 @@ func TestPostgresOpenMausBotModelCapabilityUsesAuthorizedBudget(t *testing.T) {
 	callID := fmt.Sprintf("omb_%x", callDigest)
 	if err := store.pool.QueryRow(ctx, `SELECT state,input_tokens,output_tokens FROM model_call_ledger WHERE owner_id=$1 AND source='openmausbot' AND call_id=$2`, owner.ID, callID).Scan(&state, &inputTokens, &outputTokens); err != nil || state != "settled" || inputTokens != 8 || outputTokens != 4 {
 		t.Fatalf("Bot model ledger = %q %d/%d, error %v", state, inputTokens, outputTokens, err)
+	}
+	// Both the control and the Bot spent 12 tokens. Derive the input hold
+	// from the first reservation so this test follows the gateway estimator.
+	var inputHold int64
+	if err := store.pool.QueryRow(ctx, `SELECT reserved_tokens-100 FROM model_call_ledger
+WHERE owner_id=$1 AND source='openmausbot' AND call_id=$2`, owner.ID, callID).Scan(&inputHold); err != nil || inputHold <= 0 {
+		t.Fatalf("input hold = %d, err=%v", inputHold, err)
+	}
+	setBudget := func(remaining int64) {
+		t.Helper()
+		if _, err := store.pool.Exec(ctx, `UPDATE model_account_budgets SET token_limit=$2 WHERE owner_id=$1`, owner.ID, remaining+24); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(key, extra string, wantStatus, wantCalls int) {
+		t.Helper()
+		req := request(key, extra)
+		req.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		if response.Code != wantStatus || model.calls != wantCalls {
+			t.Fatalf("%s: HTTP %d calls=%d, want HTTP %d calls=%d", key, response.Code, model.calls, wantStatus, wantCalls)
+		}
+	}
+	if _, err := store.pool.Exec(ctx, `UPDATE model_connections
+SET max_output_tokens=128,max_output_override_tokens=128,max_output_source='override' WHERE id=$1`, connection.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("bot-over-model-cap", `,"max_tokens":129`, http.StatusBadRequest, 2)
+	setBudget(inputHold)
+	check("bot-input-only-budget", "", http.StatusTooManyRequests, 2)
+	setBudget(inputHold + 4)
+	check("bot-false-project", `,"project_id":"j1234567"`, http.StatusBadRequest, 2)
+	check("bot-explicit-over", `,"max_tokens":5`, http.StatusTooManyRequests, 2)
+	check("bot-completion-over", `,"max_completion_tokens":5`, http.StatusTooManyRequests, 2)
+	check("bot-adaptive-default", "", http.StatusOK, 3)
+	check("bot-after-spending", "", http.StatusTooManyRequests, 3)
+	setBudget(50000)
+	check("bot-adaptive-default", "", http.StatusConflict, 3)
+	// Simulate a long pause without sleeping through the capability lifetime.
+	if _, err := store.pool.Exec(ctx, `UPDATE openmausbot_model_turns
+SET created_at=now()-interval '31 minutes',expires_at=now()-interval '1 minute'
+WHERE id=$1 AND owner_id=$2`, capability.TurnID, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("bot-expired-turn", `,"stream":true`, http.StatusUnauthorized, 3)
+	var rows, fitted, projects int
+	if err := store.pool.QueryRow(ctx, `SELECT count(*),
+ count(*) FILTER (WHERE reserved_tokens=$2 AND state='settled' AND input_tokens=8 AND output_tokens=4 AND openmausbot_turn_id=$3),
+ (SELECT count(*) FROM project_budget_ledger WHERE actor_id=$1)
+FROM model_call_ledger WHERE owner_id=$1 AND source='openmausbot'`, owner.ID, inputHold+4, capability.TurnID).
+		Scan(&rows, &fitted, &projects); err != nil || rows != 2 || fitted != 1 || projects != 0 {
+		t.Fatalf("Bot reservations=%d exact holds=%d project charges=%d err=%v", rows, fitted, projects, err)
 	}
 }
 
@@ -320,6 +373,10 @@ func TestPostgresOpenMausBotTurnRejectsCrossScopeAndDisabledOwner(t *testing.T) 
 		if err := store.ReserveModelCall(ctx, reservation); domain.CodeOf(err) != domain.CodeUnauthenticated {
 			t.Fatalf("cross-scope model authorization accepted: %v", err)
 		}
+	}
+	reservation.OpenMausBot, reservation.ProjectID = &capability, "j1234567"
+	if err := store.ReserveModelCall(ctx, reservation); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("personal Bot acquired a project charge: %v", err)
 	}
 	if _, err := store.pool.Exec(ctx, `UPDATE users SET status='disabled' WHERE id=$1`, principal.UserID); err != nil {
 		t.Fatal(err)

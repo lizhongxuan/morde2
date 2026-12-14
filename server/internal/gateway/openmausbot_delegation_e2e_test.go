@@ -90,9 +90,6 @@ try {
   emit({url,id,receipts:result.receipts});
   const command = (await lines.next()).value;
   if (command === "stop") {
-    const stop = turnId => api("/api/bots/"+one.botId+"/interrupt",{threadId:one.threadId,turnId});
-    if ((await stop("stale-turn")).outcome!=="already-stopped") throw Error("stale guard failed");
-    if (!(await stop(firstTurn)).ok) throw Error("targeted stop failed");
     await wait("isolated stop", async () => (await messages(id)).some(m=>m.handoff?.id===one.requestId && m.handoff?.state==="failed"));
     if (!(await snapshot(peers[1])).tasks.some(t=>t.threadId===two.threadId && t.busy)) throw Error("other child stopped");
   } else if (command === "finish") finish(one.threadId);
@@ -199,16 +196,18 @@ func runOpenMausBotDelegation(t *testing.T, action string) {
 	}}
 	defer client.CloseIdleConnections()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.Header.Get(OpenMausBotCapabilityHeader) == "" || strings.HasPrefix(r.URL.Path, "/api/internal/") {
+		interrupt := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/active-delegation")
+		if (r.Method != http.MethodGet && !interrupt) || r.Header.Get(OpenMausBotCapabilityHeader) == "" || strings.HasPrefix(r.URL.Path, "/api/internal/") {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, fixture.URL+r.URL.RequestURI(), nil)
+		req, err := http.NewRequestWithContext(r.Context(), r.Method, fixture.URL+r.URL.RequestURI(), r.Body)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		req.Header.Set("Origin", fixture.URL)
+		req.Header.Set("Content-Type", "application/json")
 		res, err := client.Do(req)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
@@ -257,8 +256,8 @@ func runOpenMausBotDelegation(t *testing.T, action string) {
 					match = detail
 				}
 			}
-			if match.CollaboratorBotID != receipt.BotID || !match.DetailsAvailable || !match.StatusConsistent || match.CanStop || match.ResultVerified {
-				t.Fatalf("invalid delegation identity or capabilities: %s", match.DelegationID)
+			if match.CollaboratorBotID != receipt.BotID || !match.DetailsAvailable || !match.StatusConsistent || match.CanStop == settled || match.ResultVerified {
+				t.Fatalf("invalid delegation identity or capabilities: %s stop=%t settled=%t", match.DelegationID, match.CanStop, settled)
 			}
 			state, status := app.OpenMausBotDelegationWorking, "running"
 			if settled {
@@ -299,6 +298,26 @@ func runOpenMausBotDelegation(t *testing.T, action string) {
 			checkDelegationDesktop(t, ctx, service, principal, action)
 		}
 		if !settled {
+			if action == "stop" {
+				target := fixture.Receipts[0]
+				cmd := app.StopOpenMausBotDelegationCommand{BotID: store.main.BotID, ConversationID: store.main.ID, CollaboratorBotID: target.BotID, DelegationID: target.RequestID, Guard: strings.Repeat("0", 64)}
+				if err := service.StopDelegation(ctx, principal, cmd); err == nil {
+					t.Fatal("stale guard accepted")
+				}
+				for _, item := range page.Items {
+					if item.DelegationID == cmd.DelegationID {
+						cmd.Guard = item.StopGuard
+					}
+				}
+				if os.Getenv("MORDE_OPENMAUSBOT_PC_E2E") == "1" {
+					checkDelegationDesktop(t, ctx, service, principal, "interrupt")
+				} else if err := service.StopDelegation(ctx, principal, cmd); err != nil {
+					t.Fatal(err)
+				}
+				if err := service.StopDelegation(ctx, principal, cmd); err == nil {
+					t.Fatal("duplicate stop accepted")
+				}
+			}
 			if _, err := fmt.Fprintln(input, action); err != nil || !lines.Scan() || lines.Text() != `{"done":true}` {
 				t.Fatalf("fixture did not settle: %v", err)
 			}
@@ -342,7 +361,8 @@ func checkDelegationDesktop(t *testing.T, ctx context.Context, service *app.Open
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || (r.URL.Path != "/api/bot-tasks" && r.URL.Path != "/api/bot-tasks/timeline" && !strings.HasSuffix(r.URL.Path, "/delegated-tasks")) {
+		interrupt := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/delegated-tasks/stop")
+		if !interrupt && (r.Method != http.MethodGet || (r.URL.Path != "/api/bot-tasks" && r.URL.Path != "/api/bot-tasks/timeline" && !strings.HasSuffix(r.URL.Path, "/delegated-tasks"))) {
 			http.NotFound(w, r)
 			return
 		}

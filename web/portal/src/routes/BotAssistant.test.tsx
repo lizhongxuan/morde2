@@ -10,8 +10,12 @@ import { openMausBotMessageOutbox, openMausBotOutboxScope } from '../app/openmau
 import { openMausBotRequestActionLedger } from '../app/openmausbot-request-action-ledger';
 import { ToastProvider } from '../app/toast';
 import { getOpenMausBotSettingsSummary, type OpenMausBotSettingsSummary as SettingsSummary } from '../app/openmausbot-settings-api';
+import { listConversationPreferences } from '../app/openmausbot-conversation-actions';
 import { BotAssistant } from './BotAssistant';
 
+vi.mock('../app/openmausbot-conversation-actions', () => ({
+  listConversationPreferences: vi.fn(), saveConversationPreferences: vi.fn(), forkConversation: vi.fn(),
+}));
 vi.mock('../app/auth', () => ({ useAuth: () => ({ user: { id: 'u1234567', name: '测试用户' } }) }));
 vi.mock('../app/openmausbot-api', () => ({
   listOpenMausBots: vi.fn(), createOpenMausBot: vi.fn(), updateOpenMausBot: vi.fn(), updateOpenMausBotModel: vi.fn(),
@@ -110,6 +114,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1120 });
   vi.stubGlobal('indexedDB', new IDBFactory());
   localStorage.clear();
+  vi.mocked(listConversationPreferences).mockResolvedValue({ items: [] });
   vi.mocked(listOpenMausBots).mockResolvedValue({ items: [botA, botB] });
   vi.mocked(listOpenMausBotConversations).mockImplementation(async (botID) => ({ items: botID === botA.id ? [conversationA] : [conversationB] }));
   vi.mocked(listOpenMausBotDelegatedTasks).mockResolvedValue(delegatedTaskPage);
@@ -141,6 +146,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState({}, '', '/');
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   vi.restoreAllMocks();
@@ -515,41 +521,72 @@ describe('Morde Bot assistant', () => {
     expect(updateOpenMausBotModel).toHaveBeenCalledTimes(1);
   });
 
-  it('uses explicit voice input to add speech to the current draft without sending automatically', async () => {
-    type Result = { isFinal?: boolean; 0?: { transcript?: string } };
-    class FakeSpeechRecognition {
-      static latest: FakeSpeechRecognition | null = null;
-      onresult: ((event: { resultIndex?: number; results: ArrayLike<Result> }) => void) | null = null;
-      onerror: ((event: { error?: string }) => void) | null = null;
-      onstart: (() => void) | null = null;
-      onend: (() => void) | null = null;
-      start = vi.fn(() => this.onstart?.());
-      stop = vi.fn();
-      abort = vi.fn();
-      constructor() { FakeSpeechRecognition.latest = this; }
-      emitFinal(transcript: string) {
-        this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript } }] });
-      }
-    }
-    vi.stubGlobal('SpeechRecognition', FakeSpeechRecognition);
+  function nativeVoiceBridge() {
+    window.history.replaceState({}, '', '/assistant');
+    let receive: ((event: unknown) => void) | undefined;
+    const bridge = {
+      voiceRecognitionAvailable: vi.fn(async () => true),
+      startVoiceRecognition: vi.fn(async () => ({ sessionID: 'native-session' })),
+      stopVoiceRecognition: vi.fn(async () => ({ stopped: true })),
+      cancelVoiceRecognition: vi.fn(async () => ({ stopped: true })),
+      onVoiceRecognitionEvent: vi.fn((listener: (event: unknown) => void) => {
+        receive = listener;
+        return () => { receive = undefined; };
+      }),
+    };
+    vi.stubGlobal('morde', bridge);
+    return { bridge, emit: (event: string, text = '') => receive?.({ sessionID: 'native-session', event, text, final: true }) };
+  }
+
+  it('uses explicit native voice input to add speech to the current draft without sending automatically', async () => {
+    const { bridge, emit } = nativeVoiceBridge();
     const user = userEvent.setup();
     renderAssistant();
-
     const composer = await screen.findByLabelText('消息内容');
     await user.type(composer, '先写下的内容');
     await user.click(screen.getByRole('button', { name: '开始语音输入' }));
-    const recognition = FakeSpeechRecognition.latest;
-    expect(recognition?.start).toHaveBeenCalledOnce();
-    act(() => recognition?.emitFinal('语音补充内容'));
+    expect(bridge.startVoiceRecognition).toHaveBeenCalledExactlyOnceWith('zh-CN');
+    act(() => {
+      emit('listening');
+      emit('transcript', '语音补充内容');
+    });
+    expect(composer).toHaveValue('先写下的内容');
     await user.click(screen.getByRole('button', { name: '停止语音输入' }));
-    act(() => recognition?.onend?.());
-
+    expect(bridge.stopVoiceRecognition).toHaveBeenCalledExactlyOnceWith('native-session');
+    act(() => emit('stopped'));
     await waitFor(() => expect(composer).toHaveValue('先写下的内容 语音补充内容'));
     expect(sendOpenMausBotMessage).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(sendOpenMausBotMessage).toHaveBeenCalledWith(expect.objectContaining({
       botID: botA.id, conversationID: conversationA.id, text: '先写下的内容 语音补充内容',
     })));
+  });
+
+  it('cancels native input on conversation switch and ignores delayed speech in both drafts', async () => {
+    const { bridge, emit } = nativeVoiceBridge();
+    const user = userEvent.setup();
+    vi.mocked(listOpenMausBotConversations).mockResolvedValue({ items: [conversationA, { ...conversationB, bot_id: botA.id }] });
+    renderAssistant();
+    await user.type(await screen.findByLabelText('消息内容'), '原稿');
+    await user.click(screen.getByRole('button', { name: '开始语音输入' }));
+    act(() => {
+      emit('listening');
+      emit('transcript', '尚未接收的片段');
+    });
+    await user.click(screen.getByRole('button', { name: /测试分析/u }));
+    await screen.findByRole('heading', { name: '测试分析' });
+    expect(bridge.cancelVoiceRecognition).toHaveBeenCalledExactlyOnceWith('native-session');
+    expect(bridge.stopVoiceRecognition).not.toHaveBeenCalled();
+    act(() => {
+      emit('transcript', '迟到片段');
+      emit('stopped');
+    });
+    expect(screen.getByLabelText('消息内容')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: /需求评审/u }));
+    await screen.findByRole('heading', { name: '需求评审' });
+    expect(screen.getByLabelText('消息内容')).toHaveValue('原稿');
+    expect(sendOpenMausBotMessage).not.toHaveBeenCalled();
   });
 
   it('uses Morde Bot/session APIs and sends with durable message and idempotency identities', async () => {
@@ -1206,5 +1243,131 @@ describe('Morde Bot assistant', () => {
     expect(await screen.findByText('历史消息')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '停止此任务' })).not.toBeInTheDocument();
     expect(stopOpenMausBotMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Authorized workspace files', () => {
+  const file = { host_id: 'h1234567', workspace_id: 'w1234567', path: 'docs/notes.md', size_bytes: 9, revision: 5, sha256: 'b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2' };
+  const tooBig = { ...file, path: 'docs/large.md', size_bytes: 40961 };
+  const allow = () => {
+    vi.mocked(portalApi.hosts).mockResolvedValue({ items: [resourceHost] });
+    vi.mocked(api.GET).mockImplementation((() => Promise.resolve({
+      data: { bot_id: botA.id, items: [{ bot_id: botA.id, host_id: file.host_id, workspace_id: file.workspace_id, permissions: ['read'], revoked_at: null }] },
+      response: new Response(null, { status: 200 }),
+    })) as never);
+  };
+  it('sends the selected reference without retaining the preview in the outbox', async () => {
+    const user = userEvent.setup();
+    allow();
+    vi.spyOn(api, 'POST').mockImplementation(((_path: string, options: { body: { file?: unknown } }) => Promise.resolve({
+      data: options.body.file ? { items: [file], revision: 5, preview: 'synthetic' } : { items: [file, tooBig], revision: 5 },
+      response: new Response(null, { status: 200 }),
+    })) as never);
+    renderAssistant();
+    await user.type(await screen.findByLabelText('消息内容'), 'check');
+    await user.click(screen.getByRole('button', { name: '引用工作区文件' }));
+    await user.click(await screen.findByRole('button', { name: /开发电脑 · 项目区/u }));
+    expect(await screen.findByRole('button', { name: /large.md/u })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: /notes.md/u }));
+    await screen.findByText('synthetic');
+    await user.click(screen.getByRole('button', { name: '引用到草稿' }));
+    await user.type(screen.getByLabelText('消息内容'), ' it');
+    await user.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(sendOpenMausBotMessage).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(sendOpenMausBotMessage).mock.calls[0]?.[0]).toMatchObject({ workspace_file: file, text: 'check it' });
+    const items = await openMausBotMessageOutbox.read(openMausBotOutboxScope('u1234567'));
+    expect(JSON.stringify(items)).not.toContain('synthetic');
+    await user.click(await screen.findByRole('button', { name: /查看引用 · docs/u }));
+    await screen.findByText('synthetic');
+  });
+  it('rejects a different preview even with identical size and reference', async () => {
+    const user = userEvent.setup();
+    allow();
+    vi.spyOn(api, 'POST').mockImplementation(((_path: string, options: { body: { file?: unknown } }) => Promise.resolve({
+      data: options.body.file ? { items: [file], revision: 5, preview: 'Synthetic' } : { items: [file], revision: 5 },
+      response: new Response(null, { status: 200 }),
+    })) as never);
+    renderAssistant();
+    await user.click(await screen.findByRole('button', { name: '引用工作区文件' }));
+    await user.click(await screen.findByRole('button', { name: /开发电脑 · 项目区/u }));
+    await user.click(await screen.findByRole('button', { name: /notes.md/u }));
+    await screen.findByText(/未能确认完整文件/u);
+    expect(screen.queryByText('Synthetic')).not.toBeInTheDocument();
+    expect(screen.queryByText('引用到草稿')).not.toBeInTheDocument();
+  });
+  it('requires an explicit grant and keeps text after cancellation', async () => {
+    const user = userEvent.setup();
+    vi.mocked(portalApi.hosts).mockResolvedValue({ items: [resourceHost] });
+    const post = vi.spyOn(api, 'POST');
+    renderAssistant();
+    await user.type(await screen.findByLabelText('消息内容'), 'draft');
+    await user.click(screen.getByRole('button', { name: '引用工作区文件' }));
+    await screen.findByText(/暂无可读的工作区/u);
+    expect(post).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '关闭窗口' }));
+    expect(screen.getByLabelText('消息内容')).toHaveValue('draft');
+  });
+  it('does not reuse a preview after the read grant is revoked', async () => {
+    const user = userEvent.setup();
+    vi.mocked(listOpenMausBotMessages).mockResolvedValue({
+      items: [{ id: 'message-001', role: 'user', kind: 'text', text: 'read', workspace_file: file }],
+      deliveries: [], has_more: false, active_leaf_id: null, active_client_message_id: null,
+    });
+    vi.spyOn(api, 'POST').mockRejectedValue(new ApiError({ message: 'private', code: 'forbidden', status: 403 }));
+    renderAssistant();
+    await user.click(await screen.findByRole('button', { name: /查看引用 · docs/u }));
+    await screen.findByText(/无法访问此文件/u);
+    expect(screen.queryByText('引用到草稿')).not.toBeInTheDocument();
+  });
+});
+
+describe('Explicit collaborator consent', () => {
+  function setup(enabled: boolean) {
+    vi.mocked(listConversationPreferences).mockResolvedValue({ items: [
+      { conversation_id: conversationA.id, mark: 'none', participant_bot_ids: [botB.id] },
+    ] });
+    vi.mocked(portalApi.capabilities).mockResolvedValue({
+      api_version: '1', service_instance_id: '12345678-1234-4234-8234-123456789abc',
+      supported_features: enabled ? ['openmausbot_delegation_write'] : [], default_max_request_bytes: 1048576,
+      hub_version: null, event_version: null, minimum_client_version: null,
+    });
+    renderAssistant();
+  }
+  it('requires explicit consent on a single text message and never applies it to the following send', async () => {
+    vi.mocked(getOpenMausBotSettingsSummary).mockResolvedValue({ ...botSettingsSummary, model_id: 'p7654321' });
+    setup(true);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText('消息内容'), 'single task');
+    await user.click(await screen.findByRole('button', { name: '协作发送' }));
+    const dialog = screen.getByRole('dialog', { name: '委派本条消息' });
+    const confirm = within(dialog).getByRole('button', { name: '确认授权并发送' });
+    expect(confirm).toBeDisabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: /测试助手/u }));
+    expect(sendOpenMausBotMessage).not.toHaveBeenCalled();
+    await user.click(confirm);
+    await waitFor(() => expect(sendOpenMausBotMessage).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(sendOpenMausBotMessage).mock.calls[0]?.[0]).toMatchObject({ delegated_bot_ids: [botB.id], text: 'single task' });
+    await user.type(screen.getByLabelText('消息内容'), 'private follow-up');
+    await user.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(sendOpenMausBotMessage).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(sendOpenMausBotMessage).mock.calls[1]?.[0]).not.toHaveProperty('delegated_bot_ids');
+  });
+  it('blocks collaborator consent on a text-only model and preserves the draft', async () => {
+    setup(true);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText('消息内容'), 'single task');
+    await user.click(await screen.findByRole('button', { name: '协作发送' }));
+    const dialog = within(screen.getByRole('dialog', { name: '委派本条消息' }));
+    await user.click(dialog.getByRole('checkbox', { name: /测试助手/u }));
+    expect(await dialog.findByText(/当前模型不支持工具调用/u)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: '确认授权并发送' })).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: '取消' }));
+    expect(sendOpenMausBotMessage).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('消息内容')).toHaveValue('single task');
+  });
+  it('keeps saved candidates private when the service does not offer delegation', async () => {
+    setup(false);
+    await screen.findByLabelText('消息内容');
+    expect(screen.queryByRole('button', { name: '协作发送' })).not.toBeInTheDocument();
   });
 });

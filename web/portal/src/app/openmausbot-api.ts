@@ -31,8 +31,9 @@ export type OpenMausBotDelegatedTask = {
   result_verified: false;
   evidence: Array<{ message_id: string; tool_name: string; ok: boolean; turn_id?: string }>;
   evidence_truncated: boolean;
-  can_stop: false;
-  stop_unavailable_reason: 'no_guarded_active_turn_snapshot';
+  can_stop: boolean;
+  stop_guard?: string;
+  stop_unavailable_reason: 'no_guarded_active_turn_snapshot' | '';
 };
 
 export type OpenMausBotDelegatedTaskPage = {
@@ -177,8 +178,10 @@ function parseOpenMausBotDelegatedTaskPage(value: unknown): OpenMausBotDelegated
       typeof entry.title !== 'string' || !['claimed', 'working', 'waiting', 'done', 'failed', 'unknown'].includes(String(entry.state)) ||
       typeof entry.state_at !== 'string' || typeof entry.why !== 'string' || typeof entry.details_available !== 'boolean' ||
       typeof entry.status_consistent !== 'boolean' || typeof entry.result_report !== 'string' || entry.result_verified !== false ||
-      typeof entry.evidence_truncated !== 'boolean' || entry.can_stop !== false ||
-      entry.stop_unavailable_reason !== 'no_guarded_active_turn_snapshot' ||
+      typeof entry.evidence_truncated !== 'boolean' || (entry.can_stop === true
+        ? entry.status_consistent !== true || entry.details_available !== true || entry.state !== 'working' ||
+          typeof entry.stop_guard !== 'string' || !/^[a-f0-9]{64}$/u.test(entry.stop_guard) || entry.stop_unavailable_reason !== ''
+        : entry.can_stop !== false || entry.stop_guard !== undefined || entry.stop_unavailable_reason !== 'no_guarded_active_turn_snapshot') ||
       !Array.isArray(entry.evidence)) return null;
     let waitingOn: OpenMausBotDelegatedTask['waiting_on'];
     if (entry.waiting_on !== undefined && entry.waiting_on !== null) {
@@ -210,8 +213,9 @@ function parseOpenMausBotDelegatedTaskPage(value: unknown): OpenMausBotDelegated
       result_verified: false,
       evidence,
       evidence_truncated: entry.evidence_truncated,
-      can_stop: false,
-      stop_unavailable_reason: 'no_guarded_active_turn_snapshot',
+      can_stop: entry.can_stop === true,
+      ...(entry.can_stop ? { stop_guard: entry.stop_guard as string } : {}),
+      stop_unavailable_reason: entry.can_stop ? '' : 'no_guarded_active_turn_snapshot',
     });
   }
   return { main_bot_id: value.main_bot_id, conversation_id: value.conversation_id, items, truncated: value.truncated, as_of: value.as_of };
@@ -610,11 +614,15 @@ export function listOpenMausBotMessages(input: { botID: string; conversationID: 
 }
 
 export function sendOpenMausBotMessage(input: {
+  delegated_bot_ids?: string[];
+  workspace_file?: components['schemas']['OpenMausBotWorkspaceFileReference'];
   botID: string; conversationID: string; clientMessageID: string; idempotencyKey: string; text: string;
 }) {
   return api.POST('/api/bots/{id}/conversations/{conversation_id}/messages', {
     params: { path: { id: input.botID, conversation_id: input.conversationID }, header: { 'Idempotency-Key': input.idempotencyKey } },
-    body: { client_message_id: input.clientMessageID, text: input.text },
+    body: { client_message_id: input.clientMessageID, text: input.text,
+      ...(input.delegated_bot_ids && { delegated_bot_ids: input.delegated_bot_ids }),
+      ...(input.workspace_file && { workspace_file: input.workspace_file }) },
   }).then(unwrapApiResponse);
 }
 
@@ -674,4 +682,13 @@ export async function listOpenMausBotPendingRequests(cursor: string, signal?: Ab
       !item.options.every((option) => typeof option === 'string' && option.length > 0 && option.length <= 256)) throw invalid();
   }
   return page;
+}
+
+export async function stopOpenMausBotDelegation(botID: string, conversationID: string, item: OpenMausBotDelegatedTask) {
+  if (!item.can_stop || !item.stop_guard) throw new Error('Delegation is not active');
+  const response = await requestFetch(`/api/bots/${encodeURIComponent(botID)}/conversations/${encodeURIComponent(conversationID)}/delegated-tasks/stop`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ delegation_id: item.delegation_id, collaborator_bot_id: item.collaborator_bot_id, stop_guard: item.stop_guard }),
+  });
+  if (response.status !== 204) throw new Error('Stop was not confirmed');
 }

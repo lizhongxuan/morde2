@@ -38,7 +38,7 @@ func (s *Store) ReserveOpenMausBot(ctx context.Context, ownerID, botID, requestK
 		return app.OpenMausBot{}, false, err
 	} else if found {
 		var savedHash []byte
-		if err := tx.QueryRow(ctx, `SELECT request_hash FROM openmausbot_bot_mappings WHERE owner_id=$1 AND bot_id=$2`, ownerID, botID).Scan(&savedHash); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT request_hash FROM openmausbot_bot_mappings WHERE owner_id=$1 AND bot_id=$2 AND scope_key=''`, ownerID, botID).Scan(&savedHash); err != nil {
 			return app.OpenMausBot{}, false, fmt.Errorf("read OpenMausBot create request: %w", err)
 		}
 		if !bytes.Equal(savedHash, requestHash) {
@@ -49,13 +49,16 @@ func (s *Store) ReserveOpenMausBot(ctx context.Context, ownerID, botID, requestK
 		}
 		return value, true, nil
 	}
-	var savedBotID string
-	err = tx.QueryRow(ctx, `SELECT bot_id FROM openmausbot_bot_mappings WHERE owner_id=$1 AND create_request_key=$2`, ownerID, requestKey).Scan(&savedBotID)
-	if err == nil {
-		return app.OpenMausBot{}, false, domain.NewError(domain.CodeConflict, "idempotency key is already bound to another Bot")
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	// The database enforces uniqueness across scopes. Detect a collision
+	// without returning another scope's Bot as an idempotent replay.
+	var reserved bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM openmausbot_bot_mappings
+WHERE owner_id=$1 AND (create_request_key=$2 OR bot_id=$3))`, ownerID, requestKey, botID).Scan(&reserved)
+	if err != nil {
 		return app.OpenMausBot{}, false, fmt.Errorf("check OpenMausBot create request: %w", err)
+	}
+	if reserved {
+		return app.OpenMausBot{}, false, domain.NewError(domain.CodeConflict, "Bot identity or idempotency key is already in use")
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO bot_profiles(id,owner_id,project_id,is_default,state,current_version)
 VALUES ($1,$2,NULL,false,'active',1)`, botID, ownerID); err != nil {
@@ -174,7 +177,7 @@ version.display_name,version.description,mapping.state,profile.current_version,m
 FROM openmausbot_bot_mappings mapping
 JOIN bot_profiles profile ON profile.id=mapping.bot_id AND profile.owner_id=mapping.owner_id
 JOIN bot_profile_versions version ON version.bot_id=profile.id AND version.version=profile.current_version
-WHERE mapping.owner_id=$1 AND mapping.state IN ('creating','active')
+WHERE mapping.owner_id=$1 AND mapping.scope_key='' AND mapping.state IN ('creating','active')
   AND ($2::timestamptz IS NULL OR (mapping.created_at,mapping.bot_id)<($2::timestamptz,$3::text))
 ORDER BY mapping.created_at DESC,mapping.bot_id DESC LIMIT $4`, ownerID, cursorCreatedAt, cursorBotID, limit+1)
 	if err != nil {
@@ -275,7 +278,7 @@ func (s *Store) TransitionOpenMausBotState(ctx context.Context, ownerID, botID s
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var current app.OpenMausBotState
-	err = tx.QueryRow(ctx, `SELECT state FROM openmausbot_bot_mappings WHERE owner_id=$1 AND bot_id=$2 FOR UPDATE`, ownerID, botID).Scan(&current)
+	err = tx.QueryRow(ctx, `SELECT state FROM openmausbot_bot_mappings WHERE owner_id=$1 AND bot_id=$2 AND scope_key='' FOR UPDATE`, ownerID, botID).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.OpenMausBot{}, domain.NewError(domain.CodeNotFound, "Bot not found")
 	}
@@ -297,7 +300,7 @@ SELECT 1 FROM openmausbot_profile_sync_operations WHERE owner_id=$1 AND bot_id=$
 		}
 	}
 	result, err := tx.Exec(ctx, `UPDATE openmausbot_bot_mappings SET state=$4,updated_at=clock_timestamp()
-WHERE owner_id=$1 AND bot_id=$2 AND state=$3`, ownerID, botID, string(expected), string(state))
+WHERE owner_id=$1 AND bot_id=$2 AND scope_key='' AND state=$3`, ownerID, botID, string(expected), string(state))
 	if err != nil {
 		return app.OpenMausBot{}, fmt.Errorf("update OpenMausBot state: %w", err)
 	}
@@ -313,11 +316,11 @@ WHERE owner_id=$1 AND bot_id=$2 AND state=$3`, ownerID, botID, string(expected),
 	}
 	if state == app.OpenMausBotDeleted {
 		if _, err := tx.Exec(ctx, `UPDATE bot_profiles SET state='disabled',updated_at=clock_timestamp()
-WHERE id=$1 AND owner_id=$2`, botID, ownerID); err != nil {
+WHERE id=$1 AND owner_id=$2 AND project_id IS NULL`, botID, ownerID); err != nil {
 			return app.OpenMausBot{}, fmt.Errorf("disable deleted Morde Bot identity: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE openmausbot_conversation_mappings SET state='deleted',updated_at=clock_timestamp()
-WHERE owner_id=$1 AND bot_id=$2 AND state<>'deleted'`, ownerID, botID); err != nil {
+WHERE owner_id=$1 AND bot_id=$2 AND scope_key='' AND state<>'deleted'`, ownerID, botID); err != nil {
 			return app.OpenMausBot{}, fmt.Errorf("retire deleted Bot conversation mappings: %w", err)
 		}
 	}
@@ -338,7 +341,8 @@ func (s *Store) GetOpenMausBotProfileSync(ctx context.Context, ownerID, botID st
 	var operation app.OpenMausBotProfileSyncOperation
 	err := s.pool.QueryRow(ctx, `SELECT owner_id,bot_id,base_version,target_version,
 previous_name,previous_description,target_name,target_description
-FROM openmausbot_profile_sync_operations WHERE owner_id=$1 AND bot_id=$2`, ownerID, botID).
+FROM openmausbot_profile_sync_operations JOIN openmausbot_bot_mappings USING(owner_id,bot_id)
+WHERE owner_id=$1 AND bot_id=$2 AND scope_key=''`, ownerID, botID).
 		Scan(&operation.OwnerID, &operation.BotID, &operation.BaseVersion, &operation.TargetVersion,
 			&operation.PreviousName, &operation.PreviousDescription, &operation.TargetName, &operation.TargetDescription)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -369,7 +373,7 @@ func (s *Store) BeginOpenMausBotProfileSync(ctx context.Context, ownerID, botID 
 FROM openmausbot_bot_mappings mapping
 JOIN bot_profiles profile ON profile.id=mapping.bot_id AND profile.owner_id=mapping.owner_id
 JOIN bot_profile_versions version ON version.bot_id=profile.id AND version.version=profile.current_version
-WHERE mapping.owner_id=$1 AND mapping.bot_id=$2 FOR UPDATE OF mapping,profile`, ownerID, botID).
+WHERE mapping.owner_id=$1 AND mapping.scope_key='' AND mapping.bot_id=$2 FOR UPDATE OF mapping,profile`, ownerID, botID).
 		Scan(&state, &version, &name, &description)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.OpenMausBotProfileSyncOperation{}, false, domain.NewError(domain.CodeNotFound, "Bot not found")
@@ -430,7 +434,7 @@ func (s *Store) CompleteOpenMausBotProfileSync(ctx context.Context, operation ap
 FROM openmausbot_bot_mappings mapping
 JOIN bot_profiles profile ON profile.id=mapping.bot_id AND profile.owner_id=mapping.owner_id
 JOIN bot_profile_versions current_version ON current_version.bot_id=profile.id AND current_version.version=profile.current_version
-WHERE mapping.owner_id=$1 AND mapping.bot_id=$2 FOR UPDATE OF mapping,profile`, operation.OwnerID, operation.BotID).
+WHERE mapping.owner_id=$1 AND mapping.scope_key='' AND mapping.bot_id=$2 FOR UPDATE OF mapping,profile`, operation.OwnerID, operation.BotID).
 		Scan(&state, &version, &name, &description)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.OpenMausBot{}, domain.NewError(domain.CodeNotFound, "Bot not found")
@@ -474,7 +478,7 @@ VALUES ($1,$2,$3,$4,$5)`, operation.BotID, operation.TargetVersion, operation.Ta
 		return app.OpenMausBot{}, fmt.Errorf("save synchronized OpenMausBot profile version: %w", err)
 	}
 	result, err := tx.Exec(ctx, `UPDATE bot_profiles SET current_version=$3,updated_at=clock_timestamp()
-WHERE id=$1 AND owner_id=$2 AND current_version=$4`, operation.BotID, operation.OwnerID, operation.TargetVersion, operation.BaseVersion)
+WHERE id=$1 AND owner_id=$2 AND project_id IS NULL AND current_version=$4`, operation.BotID, operation.OwnerID, operation.TargetVersion, operation.BaseVersion)
 	if err != nil {
 		return app.OpenMausBot{}, fmt.Errorf("advance synchronized OpenMausBot profile version: %w", err)
 	}
@@ -513,7 +517,7 @@ version.display_name,version.description,mapping.state,profile.current_version
 FROM openmausbot_bot_mappings mapping
 JOIN bot_profiles profile ON profile.id=mapping.bot_id AND profile.owner_id=mapping.owner_id
 JOIN bot_profile_versions version ON version.bot_id=profile.id AND version.version=profile.current_version
-WHERE mapping.owner_id=$1 AND mapping.bot_id=$2`, ownerID, botID).
+WHERE mapping.owner_id=$1 AND mapping.scope_key='' AND mapping.bot_id=$2`, ownerID, botID).
 		Scan(&value.ID, &value.OwnerID, &value.RuntimeID, &value.Name, &value.Description, &value.State, &value.ProfileVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.OpenMausBot{}, false, nil

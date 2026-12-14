@@ -1625,6 +1625,7 @@ type ModelCallLedger struct {
 	TerminalDeliveryDispatchStarted bool               `json:"terminal_delivery_dispatch_started"`
 	OpenmausbotTurnID               pgtype.UUID        `json:"openmausbot_turn_id"`
 	OpenmausbotRoutineTurnID        pgtype.UUID        `json:"openmausbot_routine_turn_id"`
+	OpenmausbotCoordinationTurnID   pgtype.UUID        `json:"openmausbot_coordination_turn_id"`
 }
 
 type ModelConnection struct {
@@ -1860,17 +1861,37 @@ type OpenmausbotBotMapping struct {
 }
 
 type OpenmausbotConversationMapping struct {
-	ConversationID   string             `json:"conversation_id"`
+	ConversationID    string             `json:"conversation_id"`
+	OwnerID           string             `json:"owner_id"`
+	BotID             string             `json:"bot_id"`
+	ScopeKey          string             `json:"scope_key"`
+	UpstreamThreadID  pgtype.Text        `json:"upstream_thread_id"`
+	CreateRequestKey  string             `json:"create_request_key"`
+	RequestHash       []byte             `json:"request_hash"`
+	Title             string             `json:"title"`
+	State             string             `json:"state"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	ConversationMark  string             `json:"conversation_mark"`
+	ParticipantBotIds []string           `json:"participant_bot_ids"`
+	ForkSourceID      pgtype.Text        `json:"fork_source_id"`
+}
+
+type OpenmausbotCoordinationTurn struct {
+	ID               pgtype.UUID        `json:"id"`
 	OwnerID          string             `json:"owner_id"`
+	RootTurnID       pgtype.UUID        `json:"root_turn_id"`
 	BotID            string             `json:"bot_id"`
 	ScopeKey         string             `json:"scope_key"`
-	UpstreamThreadID pgtype.Text        `json:"upstream_thread_id"`
-	CreateRequestKey string             `json:"create_request_key"`
-	RequestHash      []byte             `json:"request_hash"`
-	Title            string             `json:"title"`
-	State            string             `json:"state"`
+	RuntimeBotID     string             `json:"runtime_bot_id"`
+	RuntimeThreadID  string             `json:"runtime_thread_id"`
+	NodeID           string             `json:"node_id"`
+	ExecutionID      string             `json:"execution_id"`
+	Kind             string             `json:"kind"`
+	CapabilityDigest []byte             `json:"capability_digest"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
 }
 
 type OpenmausbotMessageDelivery struct {
@@ -1896,6 +1917,8 @@ type OpenmausbotMessageDelivery struct {
 	NextDispatchAt           pgtype.Timestamptz `json:"next_dispatch_at"`
 	DispatchBusyConfirmedAt  pgtype.Timestamptz `json:"dispatch_busy_confirmed_at"`
 	DispatchCapabilityIssued bool               `json:"dispatch_capability_issued"`
+	DelegatedBotIds          []string           `json:"delegated_bot_ids"`
+	DelegatedRevokedAt       pgtype.Timestamptz `json:"delegated_revoked_at"`
 }
 
 type OpenmausbotModelTurn struct {

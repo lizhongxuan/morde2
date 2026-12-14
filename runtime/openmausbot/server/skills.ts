@@ -44,6 +44,8 @@ export const INDEX_MAX_BYTES = 32_000;
 export const MAX_STAGED_SKILLS = 20;
 export const STAGED_GIST_MAX = 240;
 export interface SkillManifestEntry {
+  mordePaused?: boolean;
+  mordeModeVersion?: string;
   description: string;
   enabled: boolean;
   source: string;
@@ -82,6 +84,8 @@ export interface SkillManifest {
 export const skillManifestEntrySchema = z.object({
   description: z.string(),
   enabled: z.boolean(),
+  mordePaused: z.boolean().optional(),
+  mordeModeVersion: z.string().uuid().optional(),
   source: z.string(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   importedAt: z.string(),
@@ -217,6 +221,8 @@ export function readManifest(botId: string): SkillManifest {
       storageRevision: _storageRevision,
       ...visible
     } = entry;
+    delete visible.mordePaused;
+    delete visible.mordeModeVersion;
     migrated[name] = { ...visible, enabled: false };
   }
   writeManifest(botId, migrated);
@@ -475,7 +481,7 @@ function skillContentMatches(botId: string, name: string, entry: SkillManifestEn
 }
 
 function skillListing(botId: string, name: string, entry: SkillManifestEntry): SkillListing {
-  const { appliedStageId, storageRevision: _storageRevision, package: _package, allBots: mark, ...visible } = entry;
+  const { appliedStageId, mordePaused: _paused, mordeModeVersion: _modeVersion, storageRevision: _storageRevision, package: _package, allBots: mark, ...visible } = entry;
   const intact = skillContentMatches(botId, name, entry);
   return {
     name,
@@ -565,6 +571,36 @@ export function skillPackageStamps(botId: string): Array<{ name: string; enabled
     : []);
 }
 
+function modeRevision(botId: string, name: string, entry: SkillManifestEntry): string {
+  return createHash("sha256").update(JSON.stringify([botId, name, entry.mordeModeVersion, entry.sha256, entry.filesSha256, entry.referencesSha256,
+    entry.importedAt, entry.storageRevision, entry.enabled])).digest("hex");
+}
+
+export function managedPrivateSkills(botId: string) {
+  return Object.entries(readManifest(botId)).flatMap(([name, entry]) => {
+    if (entry.allBots || entry.package) return [];
+    const intact = skillContentMatches(botId, name, entry);
+    return [{ name, enabled: entry.enabled && intact, origin: "private",
+      ...(intact && (entry.enabled || entry.mordePaused) ? { revision: modeRevision(botId, name, entry) } : {}) }];
+  });
+}
+
+/** A managed client may resume only a previously reviewed, unchanged skill it paused. */
+export function changeManagedSkill(botId: string, name: string, revision: string, enabled: boolean): boolean {
+  if (!isSkillName(name)) return false;
+  const manifest = readManifest(botId);
+  const entry = manifest[name];
+  if (!entry || entry.package || entry.allBots || entry.enabled === enabled || (enabled && !entry.mordePaused) ||
+      modeRevision(botId, name, entry) !== revision || !skillContentMatches(botId, name, entry)) return false;
+  entry.enabled = enabled;
+  entry.mordeModeVersion = randomUUID();
+  if (enabled) delete entry.mordePaused;
+  else entry.mordePaused = true;
+  writeManifest(botId, manifest);
+  syncSkillLinks(botId);
+  return true;
+}
+
 export function setSkillEnabled(botId: string, name: string, enabled: boolean): SkillListing | { error: string } {
   if (!isSkillName(name)) return { error: "invalid skill name" };
   const manifest = readManifest(botId);
@@ -573,6 +609,8 @@ export function setSkillEnabled(botId: string, name: string, enabled: boolean): 
   if (enabled && !skillContentMatches(botId, name, entry)) {
     return { error: "stored skill files changed after review — remove and import or learn it again" };
   }
+  if (entry.mordeModeVersion) entry.mordeModeVersion = randomUUID();
+  delete entry.mordePaused;
   entry.enabled = enabled;
   writeManifest(botId, manifest);
   syncSkillLinks(botId);

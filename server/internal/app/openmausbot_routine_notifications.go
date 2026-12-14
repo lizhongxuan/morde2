@@ -35,6 +35,7 @@ type OpenMausBotRoutineNotificationStore interface {
 }
 
 type OpenMausBotRoutineNotificationRuntime interface {
+	ResumeRegisteredRoutines(context.Context, string, string) (bool, error)
 	ListOpenMausBotRoutineSnapshotIfRunning(context.Context, string, string) (OpenMausBotRuntimeRoutineSnapshot, bool, error)
 }
 
@@ -103,7 +104,14 @@ func (s *OpenMausBotRoutineNotificationReconciler) reconcileBot(ctx context.Cont
 		return fmt.Errorf("read OpenMausBot routine notification snapshot: %w", err)
 	}
 	if !running {
-		return nil
+		resumed, err := s.runtime.ResumeRegisteredRoutines(ctx, target.OwnerID, target.RuntimeID)
+		if err != nil || !resumed {
+			return err
+		}
+		snapshot, running, err = s.runtime.ListOpenMausBotRoutineSnapshotIfRunning(ctx, target.OwnerID, target.RuntimeID)
+		if err != nil || !running {
+			return errors.New("registered routine snapshot unavailable after restart")
+		}
 	}
 	if snapshot.BotID != target.RuntimeID {
 		return errors.New("OpenMausBot routine notification snapshot Bot identity changed")

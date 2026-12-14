@@ -106,7 +106,7 @@ func TestOpenMausBotRoutineSnapshotPreservesUnknownStatusForConservativeProjecti
 	}
 }
 
-func TestOpenMausBotRoutinePathAllowlistIsReadOnlyAndNarrow(t *testing.T) {
+func TestOpenMausBotRoutinePathAllowlistIsNarrow(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		method string
@@ -115,13 +115,13 @@ func TestOpenMausBotRoutinePathAllowlistIsReadOnlyAndNarrow(t *testing.T) {
 	}{
 		{name: "valid get", method: http.MethodGet, path: "/api/routines?since=1764900000000", valid: true},
 		{name: "managed enable write", method: http.MethodPatch, path: "/api/routines/routine-main-01", valid: true},
-		{name: "managed routine create", method: http.MethodPost, path: "/api/bots/" + openMausBotMessageTestBot + "/routines", valid: true},
-		{name: "managed routine run", method: http.MethodPost, path: "/api/bots/" + openMausBotMessageTestBot + "/routines/routine-main-01/runs", valid: true},
+		{name: "managed routine create", method: http.MethodPost, path: "/api/routines", valid: true},
+		{name: "managed routine run", method: http.MethodPost, path: "/api/routines/routine-main-01/run", valid: true},
 		{name: "routine create get rejected", method: http.MethodGet, path: "/api/bots/" + openMausBotMessageTestBot + "/routines"},
 		{name: "routine run get rejected", method: http.MethodGet, path: "/api/bots/" + openMausBotMessageTestBot + "/routines/routine-main-01/runs"},
-		{name: "routine run query rejected", method: http.MethodPost, path: "/api/bots/" + openMausBotMessageTestBot + "/routines/routine-main-01/runs?retry=true"},
-		{name: "generic routine create rejected", method: http.MethodPost, path: "/api/routines"},
-		{name: "generic routine run rejected", method: http.MethodPost, path: "/api/routines/routine-main-01/run"},
+		{name: "routine run query rejected", method: http.MethodPost, path: "/api/routines/routine-main-01/run?retry=true"},
+		{name: "wrong upstream creation route", method: http.MethodPost, path: "/api/bots/" + openMausBotMessageTestBot + "/routines"},
+		{name: "wrong upstream run route", method: http.MethodPost, path: "/api/bots/" + openMausBotMessageTestBot + "/routines/routine-main-01/runs"},
 		{name: "routine patch query rejected", method: http.MethodPatch, path: "/api/routines/routine-main-01?enabled=false"},
 		{name: "routine patch nested path rejected", method: http.MethodPatch, path: "/api/routines/routine-main-01/run"},
 		{name: "routine patch other method rejected", method: http.MethodDelete, path: "/api/routines/routine-main-01"},
@@ -185,7 +185,7 @@ func TestOpenMausBotRoutineCreateUsesBotScopedManagedRouteAndSafeProjection(t *t
 	var sawRequest bool
 	manager, _ := newOpenMausBotMessageTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawRequest = true
-		if r.Method != http.MethodPost || r.URL.Path != "/api/bots/"+openMausBotMessageTestBot+"/routines" || r.URL.RawQuery != "" ||
+		if r.Method != http.MethodPost || r.URL.Path != "/api/routines" || r.URL.RawQuery != "" ||
 			r.Header.Get(OpenMausBotCapabilityHeader) == "" {
 			t.Fatalf("routine create request = %s %s, capability=%t", r.Method, r.URL.String(), r.Header.Get(OpenMausBotCapabilityHeader) != "")
 		}
@@ -225,7 +225,7 @@ func TestOpenMausBotRoutineRunUsesDurableRequestReceiptRouteAndPreservesConflict
 	var sawRequest bool
 	manager, _ := newOpenMausBotMessageTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawRequest = true
-		if r.Method != http.MethodPost || r.URL.Path != "/api/bots/"+openMausBotMessageTestBot+"/routines/routine-main-01/runs" ||
+		if r.Method != http.MethodPost || r.URL.Path != "/api/routines/routine-main-01/run" ||
 			r.URL.RawQuery != "" || r.Header.Get(OpenMausBotCapabilityHeader) == "" {
 			t.Fatalf("routine run request = %s %s, capability=%t", r.Method, r.URL.String(), r.Header.Get(OpenMausBotCapabilityHeader) != "")
 		}

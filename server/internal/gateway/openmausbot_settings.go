@@ -35,6 +35,7 @@ func (m *OpenMausBotManager) GetOpenMausBotSettingsSnapshot(ctx context.Context,
 	var botEnvelope struct {
 		Bot struct {
 			ID             string `json:"id"`
+			MemoryEnabled  *bool  `json:"memoryEnabled"`
 			ModelSelection *struct {
 				Model string `json:"model"`
 			} `json:"modelSelection"`
@@ -70,9 +71,10 @@ func (m *OpenMausBotManager) GetOpenMausBotSettingsSnapshot(ctx context.Context,
 		return app.OpenMausBotRuntimeSettingsSnapshot{}, errors.New("OpenMausBot returned an invalid skills library marker")
 	}
 	var wireSkills []struct {
-		Name    string `json:"name"`
-		Enabled *bool  `json:"enabled"`
-		Origin  string `json:"origin"`
+		Name     string `json:"name"`
+		Enabled  *bool  `json:"enabled"`
+		Revision string `json:"revision"`
+		Origin   string `json:"origin"`
 	}
 	if err := json.Unmarshal(skillsEnvelope.Skills, &wireSkills); err != nil {
 		return app.OpenMausBotRuntimeSettingsSnapshot{}, fmt.Errorf("decode OpenMausBot settings skills: %w", err)
@@ -91,7 +93,10 @@ func (m *OpenMausBotManager) GetOpenMausBotSettingsSnapshot(ctx context.Context,
 		if skill.Enabled == nil || !validOpenMausBotSettingsSkillName(skill.Name) {
 			return app.OpenMausBotRuntimeSettingsSnapshot{}, errors.New("OpenMausBot returned an invalid Bot-owned skill")
 		}
-		skills = append(skills, app.OpenMausBotSettingsSkill{Name: skill.Name, Enabled: *skill.Enabled})
+		if skill.Revision != "" && !app.ValidOpenMausBotDigest(skill.Revision) {
+			return app.OpenMausBotRuntimeSettingsSnapshot{}, errors.New("invalid private skill revision")
+		}
+		skills = append(skills, app.OpenMausBotSettingsSkill{Name: skill.Name, Enabled: *skill.Enabled, Revision: skill.Revision})
 	}
 
 	memoryResponse, status, err := m.doForUser(ctx, ownerID, http.MethodGet, "/api/bots/"+botID+"/memory/capacity", nil)
@@ -115,7 +120,7 @@ func (m *OpenMausBotManager) GetOpenMausBotSettingsSnapshot(ctx context.Context,
 	}
 
 	return app.OpenMausBotRuntimeSettingsSnapshot{BotID: botID, ModelID: modelID, Skills: skills,
-		SkillsComplete:   skillsComplete,
+		SkillsComplete: skillsComplete, MemoryEnabled: botEnvelope.Bot.MemoryEnabled,
 		MemoryIndexBytes: *memoryEnvelope.Index.Bytes}, nil
 }
 
@@ -205,4 +210,77 @@ func (m *OpenMausBotManager) SetOpenMausBotModel(ctx context.Context, ownerID, b
 		return domain.NewError(domain.CodeConflict, "Bot model selection could not be confirmed")
 	}
 	return nil
+}
+
+func (m *OpenMausBotManager) SetOpenMausBotMemory(ctx context.Context, ownerID, botID string, enabled bool) error {
+	if !domain.ValidUserID(ownerID) || !domain.ValidBotProfileID(botID) {
+		return domain.InvalidArgument("bot_id", "Invalid Bot identity")
+	}
+	body, err := json.Marshal(struct {
+		Enabled bool `json:"memoryEnabled"`
+	}{enabled})
+	if err != nil {
+		return err
+	}
+	path := "/api/bots/" + botID
+	_, status, err := m.doForUser(ctx, ownerID, http.MethodPatch, path+"/memory-mode", body)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusOK:
+	case http.StatusConflict:
+		return domain.NewError(domain.CodeConflict, "Bot is busy")
+	case http.StatusNotFound:
+		return domain.NewError(domain.CodeNotFound, "Bot not found")
+	default:
+		return errors.New("bot memory update was not confirmed")
+	}
+	response, status, err := m.doForUser(ctx, ownerID, http.MethodGet, path+"?messages=0", nil)
+	var result struct {
+		Bot struct {
+			ID      string `json:"id"`
+			Enabled *bool  `json:"memoryEnabled"`
+		} `json:"bot"`
+	}
+	if err != nil || status != http.StatusOK || decodeOpenMausBotJSON(response, &result) != nil || result.Bot.ID != botID || result.Bot.Enabled == nil {
+		return errors.New("bot memory readback unavailable")
+	}
+	if *result.Bot.Enabled != enabled {
+		return domain.NewError(domain.CodeConflict, "Bot memory setting changed")
+	}
+	return nil
+}
+
+func (m *OpenMausBotManager) SetOpenMausBotSkill(ctx context.Context, owner, botID string, change app.OpenMausBotSettingsSkill) error {
+	if !domain.ValidUserID(owner) || !domain.ValidBotProfileID(botID) || !validOpenMausBotSettingsSkillName(change.Name) || !app.ValidOpenMausBotDigest(change.Revision) {
+		return domain.InvalidArgument("skill", "Invalid skill selection")
+	}
+	body, err := json.Marshal(struct {
+		Enabled  bool   `json:"enabled"`
+		Revision string `json:"revision"`
+	}{change.Enabled, change.Revision})
+	if err != nil {
+		return err
+	}
+	_, status, err := m.doForUser(ctx, owner, http.MethodPatch, "/api/bots/"+botID+"/private-skills/"+change.Name, body)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusConflict {
+		return domain.NewError(domain.CodeConflict, "Private skill changed or busy")
+	}
+	if status != http.StatusOK {
+		return errors.New("private skill update unavailable")
+	}
+	snapshot, err := m.GetOpenMausBotSettingsSnapshot(ctx, owner, botID)
+	if err != nil {
+		return err
+	}
+	for _, skill := range snapshot.Skills {
+		if skill.Name == change.Name && skill.Enabled == change.Enabled && skill.Revision != "" && skill.Revision != change.Revision {
+			return nil
+		}
+	}
+	return domain.NewError(domain.CodeConflict, "Private skill change was not confirmed")
 }

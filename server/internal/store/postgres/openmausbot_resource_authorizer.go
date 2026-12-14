@@ -37,6 +37,7 @@ func (s *Store) AuthorizeOpenMausBotResourceDelegation(ctx context.Context, owne
    AND mapping.scope_key=profile.scope_key AND mapping.state='active'
   JOIN hosts AS h
     ON h.id=$3 AND h.deleted_at IS NULL AND h.state='running'
+  JOIN users AS host_owner ON host_owner.id=h.owner_id AND host_owner.status='approved'
   JOIN workspace_bindings AS binding
     ON binding.host_id=h.id AND binding.workspace_id=$4 AND binding.owner_id=h.owner_id
    AND binding.state='active'

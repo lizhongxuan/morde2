@@ -24,6 +24,7 @@ func (s *Store) ReserveModelCall(ctx context.Context, request app.ModelCallReser
 	if request.Source == app.ModelCallRoute || !domain.ValidUserID(request.OwnerID) || !domain.ValidModelConnectionID(request.ModelID) || len(request.RequestDigest) != 32 ||
 		request.ReservedTokens <= 0 || request.ProviderModel == "" || len(request.ProviderModel) > 256 ||
 		len(request.CallID) < 8 || len(request.CallID) > 128 || (request.Source == app.ModelCallCompaction) != (request.Summary != nil) ||
+		(request.CoordinationTurnID != "" && (request.OpenMausBot == nil || !domain.ValidServiceInstanceID(request.CoordinationTurnID))) ||
 		(request.Source == app.ModelCallOpenMausBot) != (request.OpenMausBot != nil) ||
 		(request.Source == app.ModelCallOpenMausBotRoutine) != (request.OpenMausBotRoutineCapability != nil) ||
 		(request.Source == app.ModelCallReview) != (request.Review != nil) || request.Source == app.ModelCallReview && !validReviewModelCallReservation(request) ||
@@ -335,11 +336,11 @@ AND source IN ('task','review','terminal_delivery')`, budgetTaskID).Scan(&pendin
 	if _, err := tx.Exec(ctx, `INSERT INTO model_call_ledger
 		 (owner_id,source,call_id,request_digest,model_id,provider_model,task_id,reserved_tokens,state,created_at,personal_model,
 		  review_task_revision,review_result_event_sequence,review_result_sha256,review_claim_generation,
-		  terminal_delivery_id,terminal_delivery_claim_generation,openmausbot_turn_id,openmausbot_routine_turn_id)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$16,clock_timestamp(),$9,$10,$11,$12,$13,$14,$15,$17::uuid,$18::uuid)`, request.OwnerID, string(request.Source), request.CallID,
+		  terminal_delivery_id,terminal_delivery_claim_generation,openmausbot_turn_id,openmausbot_routine_turn_id,openmausbot_coordination_turn_id)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$16,clock_timestamp(),$9,$10,$11,$12,$13,$14,$15,$17::uuid,$18::uuid,NULLIF($19,'')::uuid)`, request.OwnerID, string(request.Source), request.CallID,
 		request.RequestDigest, request.ModelID, request.ProviderModel, taskID, request.ReservedTokens, request.PersonalModel,
 		reviewTaskRevision, reviewResultSequence, reviewResultSHA256, reviewClaimGeneration,
-		terminalDeliveryID, terminalDeliveryClaimGeneration, initialState, openMausBotTurnID, openMausBotRoutineTurnID); err != nil {
+		terminalDeliveryID, terminalDeliveryClaimGeneration, initialState, openMausBotTurnID, openMausBotRoutineTurnID, request.CoordinationTurnID); err != nil {
 		return fmt.Errorf("reserve model call: %w", err)
 	}
 	if request.Source == app.ModelCallCompaction {
@@ -483,6 +484,7 @@ func (s *Store) BeginModelCallDispatchWithTextStreaming(ctx context.Context, req
 func (s *Store) beginModelCallDispatch(ctx context.Context, request app.ModelCallReservation, requestStreaming bool) (bool, error) {
 	if request.Source == app.ModelCallRoute || !domain.ValidUserID(request.OwnerID) || len(request.CallID) < 8 || len(request.CallID) > 128 ||
 		(request.Source == app.ModelCallCompaction) != (request.Summary != nil) ||
+		(request.CoordinationTurnID != "" && (request.OpenMausBot == nil || !domain.ValidServiceInstanceID(request.CoordinationTurnID))) ||
 		(request.Source == app.ModelCallOpenMausBot) != (request.OpenMausBot != nil) ||
 		(request.Source == app.ModelCallOpenMausBotRoutine) != (request.OpenMausBotRoutineCapability != nil) ||
 		(request.Source == app.ModelCallReview) != (request.Review != nil) || request.Source == app.ModelCallReview && !validReviewModelCallReservation(request) ||
@@ -552,16 +554,16 @@ AND source=$2 AND call_id=$3 AND actor_id=$4 AND task_id IS NOT DISTINCT FROM $5
 		}
 		var state, modelID string
 		var priorDigest []byte
-		var storedTaskID, storedOpenMausBotTurnID, storedOpenMausBotRoutineTurnID string
+		var storedTaskID, storedOpenMausBotTurnID, storedOpenMausBotRoutineTurnID, coordinationTurnID string
 		var reviewTaskRevision, reviewResultSequence, reviewClaimGeneration int64
 		var reviewResultSHA256 string
 		if err := tx.QueryRow(ctx, `SELECT state,model_id,request_digest,COALESCE(task_id,''),COALESCE(review_task_revision,-1),
 COALESCE(review_result_event_sequence,-1),COALESCE(encode(review_result_sha256,'hex'),''),COALESCE(review_claim_generation,-1),
-COALESCE(openmausbot_turn_id::text,''),COALESCE(openmausbot_routine_turn_id::text,'')
+COALESCE(openmausbot_turn_id::text,''),COALESCE(openmausbot_routine_turn_id::text,''),COALESCE(openmausbot_coordination_turn_id::text,'')
 FROM model_call_ledger WHERE owner_id=$1 AND source=$2 AND call_id=$3 FOR UPDATE`,
 			request.OwnerID, string(request.Source), request.CallID).Scan(&state, &modelID, &priorDigest, &storedTaskID,
 			&reviewTaskRevision, &reviewResultSequence, &reviewResultSHA256, &reviewClaimGeneration, &storedOpenMausBotTurnID,
-			&storedOpenMausBotRoutineTurnID); err != nil {
+			&storedOpenMausBotRoutineTurnID, &coordinationTurnID); err != nil {
 			return storeError("find model dispatch", "model call", err)
 		}
 		if request.BudgetPlanID != "" {
@@ -574,7 +576,7 @@ FROM model_call_ledger WHERE owner_id=$1 AND source=$2 AND call_id=$3 FOR UPDATE
 		} else if state != "dispatched" || modelID != request.ModelID || !bytes.Equal(priorDigest, request.RequestDigest) {
 			return domain.NewError(domain.CodeInvalidState, "model call is no longer awaiting dispatch")
 		}
-		if request.OpenMausBot != nil && storedOpenMausBotTurnID != request.OpenMausBot.TurnID {
+		if request.CoordinationTurnID != coordinationTurnID || (request.OpenMausBot != nil && storedOpenMausBotTurnID != request.OpenMausBot.TurnID) {
 			return domain.NewError(domain.CodeUnauthenticated, "OpenMausBot model call attribution changed")
 		}
 		if request.OpenMausBotRoutineCapability != nil && storedOpenMausBotRoutineTurnID != request.OpenMausBotRoutineCapability.TurnID {
@@ -657,6 +659,7 @@ func (s *Store) AbandonModelCallReservation(ctx context.Context, request app.Mod
 			request.Source != app.ModelCallTerminalDelivery && request.Source != app.ModelCallOpenMausBot &&
 			request.Source != app.ModelCallOpenMausBotRoutine) ||
 		(request.Source == app.ModelCallTask) != (request.Task != nil) ||
+		(request.CoordinationTurnID != "" && (request.OpenMausBot == nil || !domain.ValidServiceInstanceID(request.CoordinationTurnID))) ||
 		(request.Source == app.ModelCallOpenMausBot) != (request.OpenMausBot != nil) ||
 		(request.Source == app.ModelCallOpenMausBotRoutine) != (request.OpenMausBotRoutineCapability != nil) ||
 		(request.Source == app.ModelCallCompaction) != (request.Summary != nil) ||
@@ -725,7 +728,7 @@ FROM project_budget_ledger WHERE project_id=$1 AND source=$2 AND call_id=$3 FOR 
 				return domain.NewError(domain.CodeConflict, "project model reservation is no longer undispatched")
 			}
 		}
-		var state, modelID, providerModel, taskID, openMausBotTurnID, openMausBotRoutineTurnID string
+		var state, modelID, providerModel, taskID, openMausBotTurnID, openMausBotRoutineTurnID, coordinationTurnID string
 		var priorDigest []byte
 		var reservedTokens int64
 		var reviewTaskRevision, reviewResultSequence, reviewClaimGeneration int64
@@ -735,12 +738,12 @@ FROM project_budget_ledger WHERE project_id=$1 AND source=$2 AND call_id=$3 FOR 
 		if err := tx.QueryRow(ctx, `SELECT state,model_id,provider_model,request_digest,COALESCE(task_id,''),reserved_tokens,
 COALESCE(review_task_revision,-1),COALESCE(review_result_event_sequence,-1),COALESCE(encode(review_result_sha256,'hex'),''),
 COALESCE(review_claim_generation,-1),terminal_delivery_id,terminal_delivery_claim_generation,terminal_delivery_dispatch_started,
-COALESCE(openmausbot_turn_id::text,''),COALESCE(openmausbot_routine_turn_id::text,'') FROM model_call_ledger
+COALESCE(openmausbot_turn_id::text,''),COALESCE(openmausbot_routine_turn_id::text,''),COALESCE(openmausbot_coordination_turn_id::text,'') FROM model_call_ledger
 WHERE owner_id=$1 AND source=$2 AND call_id=$3 FOR UPDATE`, request.OwnerID, string(request.Source), request.CallID).
 			Scan(&state, &modelID, &providerModel, &priorDigest, &taskID, &reservedTokens, &reviewTaskRevision,
 				&reviewResultSequence, &reviewResultSHA256, &reviewClaimGeneration,
 				&terminalDeliveryID, &terminalDeliveryClaimGeneration, &terminalDeliveryDispatchStarted, &openMausBotTurnID,
-				&openMausBotRoutineTurnID); err != nil {
+				&openMausBotRoutineTurnID, &coordinationTurnID); err != nil {
 			return storeError("find model reservation release", "model call", err)
 		}
 		stateAllowed := state == "dispatched" || adaptiveBudget && state == "prepared"
@@ -748,7 +751,7 @@ WHERE owner_id=$1 AND source=$2 AND call_id=$3 FOR UPDATE`, request.OwnerID, str
 			taskID != expectedTaskID || reservedTokens != request.ReservedTokens || !bytes.Equal(priorDigest, request.RequestDigest) {
 			return domain.NewError(domain.CodeConflict, "model reservation is no longer undispatched")
 		}
-		if request.OpenMausBot != nil && openMausBotTurnID != request.OpenMausBot.TurnID {
+		if request.CoordinationTurnID != coordinationTurnID || (request.OpenMausBot != nil && openMausBotTurnID != request.OpenMausBot.TurnID) {
 			return domain.NewError(domain.CodeConflict, "OpenMausBot model reservation attribution changed")
 		}
 		if request.OpenMausBotRoutineCapability != nil && openMausBotRoutineTurnID != request.OpenMausBotRoutineCapability.TurnID {
@@ -871,6 +874,11 @@ func checkModelCallerWithScheduledRecovery(ctx context.Context, tx pgx.Tx, reque
 		}
 		if err := checkOpenMausBotModelTurn(ctx, tx, *request.OpenMausBot); err != nil {
 			return err
+		}
+		if request.CoordinationTurnID != "" {
+			if err := checkCoordinationTurn(ctx, tx, *request.OpenMausBot, request.CoordinationTurnID); err != nil {
+				return err
+			}
 		}
 	case app.ModelCallOpenMausBotRoutine:
 		if request.OpenMausBotRoutineCapability == nil || request.OpenMausBotRoutineCapability.OwnerID != request.OwnerID ||

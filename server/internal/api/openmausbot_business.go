@@ -78,6 +78,7 @@ func registerOpenMausBotRoutes(group *gin.RouterGroup, service OpenMausBotBusine
 	registerOpenMausBotRoutineRoutes(group, routines)
 	settings, _ := service.(OpenMausBotSettingsSummaryService)
 	registerOpenMausBotSettingsRoutes(group, settings)
+	registerOpenMausBotConversationActions(group, service)
 }
 
 func listOpenMausBots(service OpenMausBotBusinessService) gin.HandlerFunc {

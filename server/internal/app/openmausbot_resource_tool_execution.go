@@ -44,15 +44,20 @@ type OpenMausBotResourceWorkspaceReader interface {
 	ReadOpenMausBotResourceWorkspaceFile(context.Context, string, string, string, int64, string, int64) (workspace.File, []byte, error)
 }
 
+type OpenMausBotBoundResourceStore interface {
+	OpenMausBotResourceOperationStore
+	ReadOpenMausBotResourceMessage(context.Context, OpenMausBotResourceCapability) (string, error)
+}
+
 type OpenMausBotResourceToolExecutionService struct {
 	resources  *OpenMausBotResourceService
 	fences     AgentHostFenceReader
 	workspaces OpenMausBotResourceWorkspaceReader
-	operations OpenMausBotResourceOperationStore
+	operations OpenMausBotBoundResourceStore
 }
 
 func NewOpenMausBotResourceToolExecutionService(resources *OpenMausBotResourceService, fences AgentHostFenceReader,
-	workspaces OpenMausBotResourceWorkspaceReader, operations OpenMausBotResourceOperationStore) (*OpenMausBotResourceToolExecutionService, error) {
+	workspaces OpenMausBotResourceWorkspaceReader, operations OpenMausBotBoundResourceStore) (*OpenMausBotResourceToolExecutionService, error) {
 	if resources == nil || resources.capabilities == nil || fences == nil || workspaces == nil || operations == nil {
 		return nil, domain.NewError(domain.CodeInvalidArgument, "OpenMausBot resource execution dependencies are required")
 	}
@@ -107,6 +112,21 @@ func (s *OpenMausBotResourceToolExecutionService) Execute(ctx context.Context, t
 		return "", domain.NewError(domain.CodeWorkspaceUnavailable, "OpenMausBot resource Workspace is unavailable")
 	}
 
+	// Bind attachment reads to the exact selected file even if the workspace
+	// changed after the send was accepted. A different tool or path must not
+	// silently substitute for that file.
+	source, err := s.operations.ReadOpenMausBotResourceMessage(ctx, capability)
+	if err != nil || source == "" {
+		return "", s.resources.denyOperation(ctx, capability, operation, OpenMausBotResourceDenialTargetUnavailable)
+	}
+	if _, ref := decodeOpenMausBotFile(source); ref != nil {
+		item, found := resourceWorkspaceFile(snapshot.Files, ref.Path)
+		if !found || mapping.name != runtimeToolFileRead || rawStringArgument(parsed, "path") != ref.Path ||
+			hostID != ref.HostID || workspaceID != ref.WorkspaceID || snapshot.Revision != ref.Revision ||
+			item.SHA256 != ref.SHA256 || item.SizeBytes != ref.SizeBytes {
+			return "", s.resources.denyOperation(ctx, capability, operation, OpenMausBotResourceDenialRequestRejected)
+		}
+	}
 	operationID, err := domain.NewOperationID()
 	if err != nil {
 		return "", domain.NewError(domain.CodeInternal, "OpenMausBot resource operation could not be prepared")
@@ -166,6 +186,11 @@ func (s *OpenMausBotResourceToolExecutionService) Execute(ctx context.Context, t
 		settled, err := s.operations.SettleOpenMausBotResourceOperation(ctx, key, record.LeaseVersion, task.OperationSucceeded, metadata)
 		if err != nil || settled.Status != task.OperationSucceeded || !validRecord(settled) {
 			return "", domain.NewError(domain.CodeConflict, "OpenMausBot resource result could not be recorded")
+		}
+		// The ledger locks the grant and turn, but not Host membership. A
+		// completed read does not entitle a revoked member to its contents.
+		if err := s.requireCurrentReadGrant(ctx, token, capability, grant); err != nil {
+			return "", err
 		}
 	}
 	return content, nil
@@ -238,12 +263,6 @@ func (s *OpenMausBotResourceToolExecutionService) readToolResult(ctx context.Con
 func (s *OpenMausBotResourceToolExecutionService) revalidateReadAuthority(ctx context.Context, token string,
 	capability OpenMausBotResourceCapability, grant OpenMausBotResourceGrant, hostID, workspaceID string, fence AgentHostFence,
 	snapshot OpenMausBotResourceWorkspaceSnapshot) error {
-	current, err := s.resources.AuthorizeOperation(ctx, token, OpenMausBotResourceOperation{
-		HostID: hostID, WorkspaceID: workspaceID, Action: OpenMausBotResourceRead,
-	})
-	if err != nil || current.Version != grant.Version || current.RevokedAt != nil || current.OwnerID != capability.OwnerID || current.BotID != capability.BotID {
-		return domain.NewError(domain.CodeForbidden, "OpenMausBot resource action is not authorized")
-	}
 	currentFence, err := s.fences.ReadTaskFence(ctx, capability.OwnerID, hostID)
 	if err != nil || currentFence != fence || !validOpenMausBotResourceFence(currentFence) {
 		return domain.NewError(domain.CodeConflict, "OpenMausBot resource Host fence changed")
@@ -251,6 +270,21 @@ func (s *OpenMausBotResourceToolExecutionService) revalidateReadAuthority(ctx co
 	bindingVersion, revision, err := s.workspaces.ReadOpenMausBotResourceWorkspaceHead(ctx, capability.OwnerID, hostID, workspaceID)
 	if err != nil || bindingVersion != snapshot.BindingVersion || revision != snapshot.Revision {
 		return domain.NewError(domain.CodeConflict, "OpenMausBot resource Workspace binding changed")
+	}
+	// A Host membership or grant can change while the fence and Workspace
+	// head are being fetched. Recheck after both calls, including on replay.
+	return s.requireCurrentReadGrant(ctx, token, capability, grant)
+}
+
+func (s *OpenMausBotResourceToolExecutionService) requireCurrentReadGrant(ctx context.Context, token string,
+	capability OpenMausBotResourceCapability, grant OpenMausBotResourceGrant) error {
+	operation := OpenMausBotResourceOperation{HostID: grant.HostID, WorkspaceID: grant.WorkspaceID, Action: OpenMausBotResourceRead}
+	current, err := s.resources.AuthorizeOperation(ctx, token, operation)
+	if err != nil {
+		return domain.NewError(domain.CodeForbidden, "OpenMausBot resource action is not authorized")
+	}
+	if current.Version != grant.Version || current.OwnerID != capability.OwnerID || current.BotID != capability.BotID {
+		return s.resources.denyOperation(ctx, capability, operation, OpenMausBotResourceDenialGrantRejected)
 	}
 	return nil
 }

@@ -45,6 +45,7 @@ type openMausBotSendMessageResponse struct {
 
 func registerOpenMausBotMessageRoutes(group *gin.RouterGroup, business OpenMausBotBusinessService,
 	service OpenMausBotConversationMessageService, proxy *openMausBotProxy) {
+	group.POST("/bots/:id/conversations/:conversation_id/workspace-files", readOpenMausBotWorkspaceFiles(service))
 	group.GET("/bots/:id/conversations/:conversation_id/messages", listOpenMausBotMessages(service))
 	group.POST("/bots/:id/conversations/:conversation_id/messages", sendOpenMausBotMessage(service))
 	group.GET("/bots/:id/conversations/:conversation_id/events", streamOpenMausBotConversationEvents(business, service, proxy))
@@ -107,8 +108,10 @@ func listOpenMausBotMessages(service OpenMausBotConversationMessageService) gin.
 
 func sendOpenMausBotMessage(service OpenMausBotConversationMessageService) gin.HandlerFunc {
 	type request struct {
-		ClientMessageID string `json:"client_message_id"`
-		Text            string `json:"text"`
+		ClientMessageID string                                 `json:"client_message_id"`
+		Text            string                                 `json:"text"`
+		DelegatedBotIDs []string                               `json:"delegated_bot_ids"`
+		WorkspaceFile   *app.OpenMausBotWorkspaceFileReference `json:"workspace_file"`
 	}
 	return openMausBotMessageHandler(service, func(c *gin.Context, principal identity.Principal, botID, conversationID string) {
 		var body request
@@ -122,7 +125,7 @@ func sendOpenMausBotMessage(service OpenMausBotConversationMessageService) gin.H
 		}
 		key := strings.TrimSpace(keys[0])
 		delivery, _, err := service.SendConversationMessage(c.Request.Context(), principal, app.SendOpenMausBotMessageCommand{
-			BotID: botID, ConversationID: conversationID, ClientMessageID: body.ClientMessageID, IdempotencyKey: key, Text: body.Text,
+			BotID: botID, ConversationID: conversationID, ClientMessageID: body.ClientMessageID, IdempotencyKey: key, Text: body.Text, WorkspaceFile: body.WorkspaceFile, DelegatedBotIDs: body.DelegatedBotIDs,
 		})
 		if err != nil {
 			writeError(c, err)

@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getOpenMausBotSettingsSummary, type OpenMausBotSettingsSummary as SettingsSummary } from '../app/openmausbot-settings-api';
+import { getOpenMausBotSettingsSummary, setBotMemoryMode, setPrivateSkillMode, type OpenMausBotSettingsSummary as SettingsSummary } from '../app/openmausbot-settings-api';
 import { OpenMausBotSettingsSummary } from './OpenMausBotSettingsSummary';
 
-vi.mock('../app/openmausbot-settings-api', () => ({ getOpenMausBotSettingsSummary: vi.fn() }));
+vi.mock('../app/openmausbot-settings-api', () => ({ getOpenMausBotSettingsSummary: vi.fn(), setBotMemoryMode: vi.fn(), setPrivateSkillMode: vi.fn() }));
 
 const botID = 'bot_0123456789abcdef0123456789abcdef';
 const summary: SettingsSummary = {
@@ -27,7 +27,7 @@ describe('OpenMausBot settings summary', () => {
     expect(screen.getByText(/模型可在下方选择/u)).toBeInTheDocument();
     expect(screen.getByText('release-notes · 已启用')).toBeInTheDocument();
     expect(screen.getByText('2,048 B')).toBeInTheDocument();
-    expect(screen.getByText(/尚未接入（依赖 T09\/T10 权限边界）/u)).toBeInTheDocument();
+    expect(screen.getByText(/外部连接器未开放/u)).toBeInTheDocument();
     expect(screen.queryByText(/MEMORY\.md|提示词|API key|secret/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(getOpenMausBotSettingsSummary).toHaveBeenCalledWith(botID);
@@ -45,4 +45,29 @@ describe('OpenMausBot settings summary', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法读取 OpenMausBot 摘要');
     expect(screen.queryByText('p1234567')).not.toBeInTheDocument();
   });
+});
+
+it('changes only the selected Bot after confirmation and reads the actual mode back', async () => {
+  vi.mocked(getOpenMausBotSettingsSummary).mockResolvedValueOnce({ ...summary, memory_enabled: true })
+    .mockResolvedValue({ ...summary, memory_enabled: false });
+  renderSummary();
+  fireEvent.click(await screen.findByRole('button', { name: '停用记忆' }));
+  fireEvent.click(screen.getByText('保持原设置'));
+  expect(setBotMemoryMode).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('停用记忆'));
+  fireEvent.click(screen.getByText('确认停用记忆'));
+  await waitFor(() => expect(setBotMemoryMode).toHaveBeenCalledWith(botID, false));
+  expect(await screen.findByText('启用记忆')).toBeInTheDocument();
+  expect(getOpenMausBotSettingsSummary).toHaveBeenCalledTimes(2);
+});
+
+it('pins pause confirmation to one reviewed private skill and its revision', async () => {
+  const revision = 'a'.repeat(64);
+  vi.mocked(getOpenMausBotSettingsSummary).mockResolvedValueOnce({ ...summary, skills: [{ name: 'review', enabled: true, revision }] })
+    .mockResolvedValue({ ...summary, skills: [{ name: 'review', enabled: false, revision: 'b'.repeat(64) }] });
+  renderSummary();
+  fireEvent.click(await screen.findByRole('button', { name: '暂停技能 review' }));
+  fireEvent.click(screen.getByText('确认暂停技能'));
+  expect(await screen.findByRole('button', { name: '恢复技能 review' })).toBeInTheDocument();
+  expect(setPrivateSkillMode).toHaveBeenCalledWith(botID, 'review', revision, false);
 });

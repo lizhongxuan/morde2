@@ -1,3 +1,7 @@
+import { BotAssistantFiles } from './BotAssistantFiles';
+import { fileMessageIdentity, type WorkspaceReference } from '../app/openmausbot-attachment';
+import { BotAssistantCollaboration, ConfirmBotDelegation } from './BotAssistantCollaboration';
+import { forkConversation, listConversationPreferences, saveConversationPreferences, type ConversationPreference, type PreferencePatch } from '../app/openmausbot-conversation-actions';
 import { useConversationLayout } from '../app/use-conversation-layout';
 import { ConversationDraftContext, type ConversationDraft } from '../app/bot-workbench';
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -54,6 +58,7 @@ type DisplayMessage = {
   kind: string;
   text?: string;
   text_truncated?: boolean;
+  workspace_file?: WorkspaceReference;
   client_message_id?: string;
   content?: unknown;
   card?: { requestId?: unknown; title?: unknown; subtitle?: unknown; requestType?: unknown };
@@ -420,6 +425,7 @@ export function BotAssistant() {
   const navigate = useNavigate();
   const userID = user?.id ?? '';
   const directory = new URLSearchParams(location.search).get('view') === 'bots';
+  const [filesDialog, setFilesDialog] = useState<{ key: string; file?: WorkspaceReference } | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<'任务' | '文件' | '电脑'>('任务');
   const [rename, setRename] = useState<{ key: string; title: string } | null>(null);
   const linkedBotID = new URLSearchParams(location.search).get('bot') ?? '';
@@ -550,14 +556,32 @@ export function BotAssistant() {
     const storedConversationID = readSelectedID(selectedStorageKey(userID, botID));
     return isAvailable(storedConversationID) ? storedConversationID : items[0]?.id ?? '';
   }, [botID, conversationSelection, conversations.data, conversationsAccessDenied, linkedBotID, linkedConversationIDFromSearch, routeSelection, taskDeepLink, userID]);
-  const activeConversationKey = JSON.stringify([userID, botID, conversationID]);
+  const activeConversationKey = JSON.stringify([scope, botID, conversationID]);
   const olderPageError = olderPageErrorState?.conversationKey === activeConversationKey ? olderPageErrorState.message : null;
   useLayoutEffect(() => { activeConversationKeyRef.current = activeConversationKey; }, [activeConversationKey]);
-  const streamKey = JSON.stringify([userID, botID, conversationID]);
+  const streamKey = activeConversationKey;
   const streamState = streamStatus.key === streamKey ? streamStatus.state : 'connecting';
   const settingsModelValue = settingsModelTouched ? settingsModelID : botSettingsSummary.data?.model_id ?? '';
   const selectedConversation = conversations.data?.items.find((item) => item.id === conversationID && item.bot_id === botID);
-  const layout = useConversationLayout(scope, botID);
+  const localLayout = useConversationLayout(scope, botID);
+  const preferenceKey = ['openmausbot-conversation-preferences', scope, botID] as const;
+  const preferences = useQuery({
+    queryKey: preferenceKey, queryFn: () => listConversationPreferences(botID),
+    enabled: Boolean(scope && botID && !directory && !conversationsAccessDenied), retry: false,
+    refetchInterval: 30000, refetchOnWindowFocus: 'always',
+  });
+  const marks = new Map(localLayout.marks);
+  for (const item of preferences.data?.items ?? []) {
+    if (item.mark === 'none') marks.delete(item.conversation_id);
+    else marks.set(item.conversation_id, item.mark);
+  }
+  const layout = { ...localLayout, marks };
+  const [teamKey, setTeamKey] = useState('');
+  const [delegateDraft, setDelegateDraft] = useState<{ key: string; draft: ConversationDraft } | null>(null);
+  const [archiveKey, setArchiveKey] = useState('');
+  const [forkIssue, setForkIssue] = useState<{ key: string; message: string } | null>(null);
+  const cursors = useRef(new Map<string, string>());
+  const readingPositions = useRef(new Map<string, number>());
   const mark = layout.marks.get(conversationID);
   const searchOpen = messageSearch.key === activeConversationKey && !!selectedConversation;
   const needle = searchOpen ? messageSearch.text.trim().toLocaleLowerCase() : '';
@@ -566,7 +590,12 @@ export function BotAssistant() {
     item.title.toLocaleLowerCase().includes(conversationSearch.trim().toLocaleLowerCase()))
     .sort((a, b) => Number(layout.marks.get(b.id) === 'pinned') - Number(layout.marks.get(a.id) === 'pinned'));
   const draftKey = scope && bot && selectedConversation ? JSON.stringify([scope, botID, conversationID]) : '';
-  const currentDraft = draftKey ? drafts[draftKey] : undefined;
+  const currentDraft: (ConversationDraft & { workspace_file?: WorkspaceReference }) | undefined = draftKey ? drafts[draftKey] : undefined;
+  const selectFile = (file?: WorkspaceReference) => {
+    if (!draftKey) return;
+    setDrafts(current => ({ ...current, [draftKey]: { text: current[draftKey]?.text ?? '', workspace_file: file } }));
+    setFilesDialog(null);
+  };
   const content = currentDraft?.text ?? '';
 
   const closeFocusedRequest = useCallback(() => {
@@ -646,14 +675,14 @@ export function BotAssistant() {
     const texts = new Map<string, string | null>();
     for (const message of loadedMessages) {
       if (message.role !== 'user' || !message.client_message_id) continue;
-      texts.set(message.client_message_id, message.text_truncated ? null : messageText(message));
+      texts.set(message.client_message_id, message.text_truncated ? null : fileMessageIdentity(messageText(message), message.workspace_file));
     }
     return texts;
   }, [loadedMessages]);
   const visibleMessages = useMemo<DisplayMessage[]>(() => {
     const localIDs = new Set<string>();
     const local = currentBotOutbox.filter((item) => {
-      if (localIDs.has(item.clientMessageID) || submittedText.get(item.clientMessageID) === item.text) return false;
+      if (localIDs.has(item.clientMessageID) || submittedText.get(item.clientMessageID) === fileMessageIdentity(item.text, item.workspace_file)) return false;
       localIDs.add(item.clientMessageID);
       return true;
     }).map((item): DisplayMessage => {
@@ -664,7 +693,7 @@ export function BotAssistant() {
         : original !== undefined ? '消息编号相同但内容不同。已保留本地内容，请核对原消息后再决定是否另发。'
           : state === item.state ? item.error : undefined;
       return {
-        id: item.clientMessageID, at: item.createdAt, role: 'user', kind: 'text', text: item.text,
+        id: item.clientMessageID, at: item.createdAt, role: 'user', kind: 'text', text: item.text, workspace_file: item.workspace_file,
         client_message_id: original === undefined ? item.clientMessageID : undefined,
         delivery_state: state, outbox: { ...item, state, error },
       };
@@ -684,7 +713,7 @@ export function BotAssistant() {
     if (!scope || !botID || !conversationID || !loadedMessages.length || !outbox.data?.length) return;
     // A matching ID alone does not prove delivery of this exact draft.
     const delivered = (item: OpenMausBotOutboxEntry) => item.botID === botID &&
-      item.conversationID === conversationID && submittedText.get(item.clientMessageID) === item.text;
+      item.conversationID === conversationID && submittedText.get(item.clientMessageID) === fileMessageIdentity(item.text, item.workspace_file);
     if (!outbox.data.some(delivered)) return;
     void openMausBotMessageOutbox.update(scope, (items) => items.filter((item) => !delivered(item)))
       .then(() => client.invalidateQueries({ queryKey: outboxQueryKey(scope) }))
@@ -696,7 +725,7 @@ export function BotAssistant() {
 
   useEffect(() => {
     if (directory || !botID || !conversationID || messagesDenied) return undefined;
-    let cursor = '';
+    let cursor = cursors.current.get(streamKey) ?? '';
     let closed = false;
     const controller = new AbortController();
     const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -712,6 +741,7 @@ export function BotAssistant() {
             const data = event.dataValue;
             if (typeof data?.cursor === 'string') cursor = data.cursor;
             else if (event.id) cursor = event.id;
+            if (cursor) cursors.current.set(streamKey, cursor);
             if (event.event === 'changed' || data?.resync === true) {
               void client.invalidateQueries({ queryKey: messageQueryKey(userID, botID, conversationID) });
               void client.invalidateQueries({ queryKey: conversationQueryKey(userID, botID) });
@@ -751,8 +781,9 @@ export function BotAssistant() {
     const olderPage = olderPageScrollRef.current;
     if (previous.conversationKey !== activeConversationKey) {
       olderPageScrollRef.current = null;
-      element.scrollTop = element.scrollHeight;
-      followConversationTailRef.current = true;
+      const position = readingPositions.current.get(activeConversationKey);
+      element.scrollTop = position ?? element.scrollHeight;
+      followConversationTailRef.current = position === undefined;
     } else if (olderPage?.conversationKey === activeConversationKey && messagePageCount > olderPage.pageCount) {
       const addedHeight = element.scrollHeight - olderPage.scrollHeight;
       element.scrollTop = Math.max(0, olderPage.scrollTop + addedHeight);
@@ -767,6 +798,8 @@ export function BotAssistant() {
     const element = messageView.current;
     if (!element) return;
     followConversationTailRef.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 80;
+    if (followConversationTailRef.current) readingPositions.current.delete(activeConversationKey);
+    else readingPositions.current.set(activeConversationKey, element.scrollTop);
     const olderPage = olderPageScrollRef.current;
     if (olderPage?.conversationKey === activeConversationKeyRef.current) olderPage.scrollTop = element.scrollTop;
   };
@@ -830,6 +863,11 @@ export function BotAssistant() {
     queryKey: ['service-capabilities'], queryFn: portalApi.capabilities,
     enabled: Boolean(userID), staleTime: 300000, retry: false,
   });
+  const canDelegate = capabilities.isSuccess && capabilities.data?.supported_features?.includes('openmausbot_delegation_write') === true;
+  const savedParticipants = preferences.data?.items.find(item => item.conversation_id === conversationID)?.participant_bot_ids ?? [];
+  const collaborators = canDelegate && preferences.isSuccess
+    ? (bots.data?.items ?? []).filter(item => item.id !== botID && item.state === 'active' && savedParticipants.includes(item.id))
+    : [];
   const modelWritable = capabilities.isSuccess && capabilities.data?.supported_features?.includes('openmausbot_model_write') === true;
   const updateBotModelMutation = useMutation({
     mutationFn: ({ id, modelID }: { id: string; modelID: string; surface: 'composer' | 'settings' }) =>
@@ -883,7 +921,7 @@ export function BotAssistant() {
   const sendOne = useCallback(async (entry: OpenMausBotOutboxEntry, account: { scope: string }) => {
     if (!scope || account.scope !== scope || activeAccount.current !== account) return;
     if (client.getQueryState(outboxQueryKey(scope))?.status !== 'success' || outboxActionIssue?.scope === scope) return;
-    const entryConversationKey = JSON.stringify([userID, entry.botID, entry.conversationID]);
+    const entryConversationKey = JSON.stringify([scope, entry.botID, entry.conversationID]);
     const entryIsVisible = () => activeConversationKeyRef.current === entryConversationKey;
     const attemptID = newIdempotencyKey();
     const ownsAttempt = (item: OpenMausBotOutboxEntry) =>
@@ -893,7 +931,8 @@ export function BotAssistant() {
       await openMausBotMessageOutbox.update(scope, (items) => {
         const matches = items.filter((item) => sameOutboxMessage(item, entry));
         const saved = matches.length === 1 ? matches[0] : undefined;
-        if (!saved || !['pending', 'unknown', 'queue_full'].includes(saved.state) || saved.idempotencyKey !== entry.idempotencyKey || saved.text !== entry.text) return items;
+        if (!saved || !['pending', 'unknown', 'queue_full'].includes(saved.state) || saved.idempotencyKey !== entry.idempotencyKey ||
+          JSON.stringify(saved.delegated_bot_ids) !== JSON.stringify(entry.delegated_bot_ids) || fileMessageIdentity(saved.text, saved.workspace_file) !== fileMessageIdentity(entry.text, entry.workspace_file)) return items;
         eligible = true;
         return items.map((item) => item === saved ? { ...item, state: 'sending', attemptID, sendingAt: Date.now(), error: undefined } : item);
       });
@@ -925,7 +964,9 @@ export function BotAssistant() {
         state = queueFull ? 'queue_full' : refused ? 'rejected' : 'unknown';
         errorMessage = queueFull
           ? '对话队列已满，服务端未受理此消息。队列空出后可手动重试，原消息编号和内容会保留。'
-          : safeMessageFailureMessage(error, refused);
+          : entry.workspace_file && refused && error instanceof ApiError && [400, 403, 409, 413].includes(error.status)
+            ? '文件引用未受理，请检查读取权限、文件版本和大小后重新选择。'
+            : safeMessageFailureMessage(error, refused);
       }
       // Another window can reconcile the transcript or reclaim a stale send.
       // The stable server key is shared, the local attempt identity is not.
@@ -952,17 +993,20 @@ export function BotAssistant() {
     }
   }, [client, notify, outboxActionIssue, scope, userID]);
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const submitDraft = async (delegates?: string[]) => {
+    if (delegates && (!canDelegate || currentDraft?.workspace_file || delegateDraft?.draft !== currentDraft || delegateDraft?.key !== draftKey ||
+      !delegates.length || delegates.length > 4 || !delegates.every(id => collaborators.some(bot => bot.id === id)))) return;
     const text = content.trim();
     const account = activeAccount.current;
     const draft = drafts[draftKey];
-    if (composerModelPendingForBot || !text || !draftKey || !scope || !botID || !conversationID || !account || account.scope !== scope || outboxUnavailable || !draft || submittingDrafts.current.has(draft)) return;
+    if (mark === 'archived' || composerModelPendingForBot || !text || !draftKey || !scope || !botID || !conversationID || !account || account.scope !== scope || outboxUnavailable || !draft || submittingDrafts.current.has(draft)) return;
+    setDelegateDraft(null);
     submittingDrafts.current.add(draft);
     setPendingDrafts((current) => new Set(current).add(draft));
     const entry: OpenMausBotOutboxEntry = {
       botID, conversationID, clientMessageID: newIdempotencyKey(), idempotencyKey: newIdempotencyKey(),
-      text, state: 'pending', createdAt: Date.now(),
+      text, state: 'pending', createdAt: Date.now(), ...(delegates && { delegated_bot_ids: delegates }),
+      ...(currentDraft?.workspace_file && { workspace_file: currentDraft.workspace_file }),
     };
     try {
       try {
@@ -1073,13 +1117,76 @@ export function BotAssistant() {
   };
 
   const matchedMessages = needle ? visibleMessages.filter(item => messageText(item).toLocaleLowerCase().includes(needle)) : visibleMessages;
+  const savePreferences = useMutation({
+    mutationFn: saveConversationPreferences,
+    onSuccess: async (value, input) => {
+      const key = ['openmausbot-conversation-preferences', scope, input.botID];
+      await client.cancelQueries({ queryKey: key });
+      client.setQueryData<{ items: ConversationPreference[] }>(key, current => ({
+        items: [...(current?.items ?? []).filter(item => item.conversation_id !== value.conversation_id), value],
+      }));
+    },
+    onError: (_error, input) => {
+      void client.invalidateQueries({ queryKey: ['openmausbot-conversation-preferences', scope, input.botID] });
+      if (activeAccount.current?.scope === scope) notify('对话设置保存结果未确认，请重新读取后核对。', 'error');
+    },
+  });
+  const updatePreferences = (patch: PreferencePatch, draft?: string) => {
+    if (!preferences.isSuccess || savePreferences.isPending) return;
+    savePreferences.mutate({ botID, conversationID, patch }, { onSuccess: (value) => {
+      if (activeConversationKeyRef.current !== activeConversationKey || value.conversation_id !== conversationID) return;
+      if (patch.mark) {
+        layout.showArchive(value.mark === 'archived');
+        setArchiveKey('');
+      } else {
+        setTeamKey('');
+        if (draft && draftKey && value.mark !== 'archived') {
+          setDrafts(current => ({ ...current, [draftKey]: { ...current[draftKey], text: [current[draftKey]?.text, draft].filter(Boolean).join('\n') } }));
+          textarea.current?.focus();
+        } else notify('已保存协作名单。', 'success');
+      }
+    } });
+  };
   const markConversation = (choice: 'pinned' | 'archived') => {
     closeMenu();
-    if (!layout.toggle(conversationID, choice)) {
-      notify('本机无法保存对话列表设置。请检查存储空间。', 'error');
+    if (choice === 'archived' && mark !== 'archived') setArchiveKey(activeConversationKey);
+    else updatePreferences({ mark: mark === choice ? 'none' : choice });
+  };
+  const fork = useMutation({ mutationFn: forkConversation, retry: false });
+  const createFork = () => {
+    closeMenu();
+    if (fork.isPending) return;
+    const key = 'morde:conversation-fork:v1:' + activeConversationKey;
+    let idempotencyKey: string;
+    try {
+      idempotencyKey = localStorage.getItem(key) || newIdempotencyKey();
+      localStorage.setItem(key, idempotencyKey);
+    } catch {
+      setForkIssue({ key: activeConversationKey, message: '本机无法记录分支请求，尚未创建。请检查存储空间。' });
       return;
     }
-    if (choice === 'archived') layout.showArchive(mark !== 'archived');
+    const clear = () => {
+      try { if (localStorage.getItem(key) === idempotencyKey) localStorage.removeItem(key); } catch { /* Replays use the same identity. */ }
+    };
+    setForkIssue(null);
+    fork.mutate({ botID, conversationID, idempotencyKey }, {
+      onSuccess: async (created) => {
+        await client.invalidateQueries({ queryKey: conversationQueryKey(userID, botID) });
+        if (created.bot_id !== botID || created.id === conversationID || activeConversationKeyRef.current !== activeConversationKey) return;
+        clear();
+        layout.showArchive(false);
+        setConversationSearch('');
+        setConversationID(created.id);
+      },
+      onError: error => {
+        if (isDefiniteRefusal(error)) clear();
+        if (activeConversationKeyRef.current !== activeConversationKey) return;
+        setForkIssue({ key: activeConversationKey, message: error instanceof ApiError && error.status === 409
+          ? '目前无法创建分支。请等对话空闲且有已完成的文字消息后重试。'
+          : isDefiniteRefusal(error) ? safeActionFailureMessage(error, '创建分支')
+            : '分支是否已创建暂时无法确认。重试会使用同一请求核对结果。' });
+      },
+    });
   };
   const firstPage = messagesDenied ? undefined : messages.data?.pages[0];
   const activeClientMessageID = firstPage?.active_client_message_id ?? null;
@@ -1158,11 +1265,11 @@ export function BotAssistant() {
           aria-current={conversationID === item.id ? 'page' : undefined} onClick={() => { setConversationID(item.id); setSidebarOpen(false); }}>
           <span className="omb-conversation-item-icon"><MordeIcon name="chat" /></span><span className="omb-conversation-item-text"><strong>{layout.marks.get(item.id) === 'pinned' && '置顶 · '}{item.title || '新会话'}</strong><small>{new Date(item.updated_at).toLocaleDateString()}</small></span>
         </button>)}
-        {bot && layout.archived && !conversationSearch && !visibleConversations.length && <p className="omb-empty-sessions">本机暂无归档。</p>}
+        {bot && layout.archived && !conversationSearch && !visibleConversations.length && <p className="omb-empty-sessions">暂无归档。</p>}
         {bot && conversations.isSuccess && !visibleConversations.length && conversationSearch.trim() && <p className="omb-empty-sessions">没有匹配的对话。</p>}
       </div>
       {bot && conversationID && <footer className="omb-sidebar-footer">
-        <button type="button" className="omb-archive-toggle" title="仅影响本机列表" aria-pressed={layout.archived}
+        <button type="button" className="omb-archive-toggle" title="切换归档列表" aria-pressed={layout.archived}
           onClick={() => { layout.showArchive(!layout.archived); setConversationSearch(''); }}>{layout.archived ? '最近对话' : '已归档'}</button>
         <button className="button button-secondary button-small" type="button" disabled={createConversationMutation.isPending || bot.state !== 'active'} onClick={createConversation}><MordeIcon name="plus" />新建会话</button>
       </footer>}
@@ -1179,11 +1286,14 @@ export function BotAssistant() {
             if (!title || renameConversationMutation.isPending) return;
             renameConversationMutation.mutate({ botID, conversationID, title }, { onSuccess: () => setRename(null) });
           }} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setRename(null); } }}>
-          <input aria-label="会话名称" autoFocus maxLength={120} value={rename.title} onChange={(event) => setRename({ ...rename, title: event.currentTarget.value })} />
+          <input aria-label="会话名称" autoFocus maxLength={80} value={rename.title} onChange={(event) => setRename({ ...rename, title: event.currentTarget.value })} />
           <button type="submit" className="button button-primary button-small" disabled={!rename.title.trim() || renameConversationMutation.isPending}>保存</button>
           <button type="button" className="button button-secondary button-small" onClick={() => setRename(null)}>取消</button>
         </form> : <><h1>{selectedConversation?.title || (botsAccessDenied ? '无权访问 Bot' : bots.isError || conversations.isError ? '对话' : '开始一次新对话')}</h1><p>{bot?.name ? `与 ${bot.name} 对话` : bots.isSuccess ? '选择或创建一个 Bot 开始对话' : ''}</p></>}</div>
         <div className="omb-chat-heading-actions"><span className={`omb-stream-status is-${streamState}`} role="status" hidden={!conversationID || messagesDenied}><i aria-hidden="true" />{headerStatus}</span>
+          {selectedConversation && !messagesDenied && mark !== 'archived' &&
+            <button className="icon-button" type="button" aria-label="Bot 协作" title="Bot 协作"
+              disabled={!preferences.isSuccess || savePreferences.isPending} onClick={() => setTeamKey(activeConversationKey)}><MordeIcon name="users" /></button>}
           <button className={`icon-button omb-task-toggle${taskPanelOpen ? ' is-active' : ''}`} type="button"
             aria-label={taskPanelOpen ? '隐藏任务侧栏' : '显示任务侧栏'} aria-controls="omb-task-panel" aria-expanded={taskPanelOpen}
             title={taskPanelOpen ? '隐藏任务侧栏' : '显示任务侧栏'} onClick={() => {
@@ -1198,15 +1308,21 @@ export function BotAssistant() {
               <div role="group" aria-label="对话操作">
                 <button type="button" onClick={() => { closeMenu(); setMessageSearch({ key: activeConversationKey, text: '' }); }}>搜索对话内容</button>
                 <button type="button" onClick={() => { closeMenu(); setRename({ key: activeConversationKey, title: selectedConversation.title }); }}>重命名会话</button>
-                {mark !== 'archived' && <button type="button" onClick={() => markConversation('pinned')}>{mark === 'pinned' ? '取消置顶' : '置顶对话'}</button>}
-                <button type="button" onClick={() => markConversation('archived')}>{mark === 'archived' ? '取消归档' : '归档对话'}</button>
-                <small>置顶与归档仅影响本机列表</small>
+                <button type="button" disabled={fork.isPending} onClick={createFork}>{fork.isPending ? '正在创建分支…' : '从最新消息创建分支'}</button>
+                {mark !== 'archived' && <button type="button" disabled={!preferences.isSuccess || savePreferences.isPending} onClick={() => markConversation('pinned')}>{mark === 'pinned' ? '取消置顶' : '置顶对话'}</button>}
+                <button type="button" disabled={!preferences.isSuccess || savePreferences.isPending} onClick={() => markConversation('archived')}>{mark === 'archived' ? '取消归档' : '归档对话'}</button>
+                {preferences.isError && <button type="button" onClick={() => void preferences.refetch()}>重新读取对话设置</button>}
               </div>
             </details>}
           {activeClientMessageID && !activeMessageVisible && botID && conversationID && <StopOpenMausBotMessage key={JSON.stringify([userID, botID, conversationID, activeClientMessageID])} userID={userID} botID={botID}
             conversationID={conversationID} clientMessageID={activeClientMessageID} />}
         </div>
       </header>
+      {forkIssue?.key === activeConversationKey && !messagesDenied && <div className="omb-outbox-error" role="alert">
+        <p>{forkIssue.message}</p>
+        <button type="button" className="omb-inline-action" onClick={createFork}>重试创建分支</button>
+        <button type="button" className="omb-inline-action" onClick={() => setForkIssue(null)}>关闭</button>
+      </div>}
       {searchOpen && !messagesDenied && <div className="omb-text-search" role="search">
         <input autoFocus aria-label="搜索对话内容" placeholder="搜索已加载的消息" value={messageSearch.text}
           onChange={(event) => setMessageSearch({ key: activeConversationKey, text: event.currentTarget.value })}
@@ -1240,6 +1356,12 @@ export function BotAssistant() {
                 {state && <span className={`omb-delivery-state is-${state}`} role="status">{deliveryLabel(state)}</span>}</div>
                 {message.text_truncated ? <p className="muted" role="status">正文超过当前显示上限，已省略。</p>
                   : text ? <ChatMarkdown content={text} /> : <p className="muted">这条消息暂时没有可显示的文字内容。</p>}
+                {message.workspace_file && <div className="omb-file-reference"><button type="button" className="button button-secondary button-small"
+                  onClick={() => setFilesDialog({ key: activeConversationKey, file: message.workspace_file })}>
+                  <MordeIcon name="file" />查看引用 · {message.workspace_file.path}</button></div>}
+                {localEntry?.workspace_file && state === 'rejected' && <button className="omb-inline-action" type="button"
+                  disabled={Boolean(content || currentDraft?.workspace_file) || mark === 'archived'}
+                  onClick={() => setDrafts(current => current[draftKey]?.text ? current : { ...current, [draftKey]: { text: localEntry.text } })}>恢复文字到草稿</button>}
                 {localEntry?.error && <p className="omb-message-error" role="alert">{localEntry.error}</p>}
                 {localEntry && message.client_message_id && ['unknown', 'pending', 'queue_full'].includes(localEntry.state) && <button className="button button-secondary button-small omb-message-retry" type="button" disabled={outboxUnavailable} onClick={() => void retryMessage(localEntry)}>用原消息重试</button>}
                 {isUser && message.client_message_id === activeClientMessageID && typeof message.client_message_id === 'string' && botID && conversationID && state &&
@@ -1254,8 +1376,13 @@ export function BotAssistant() {
         {!needle && messages.data && outbox.isSuccess && !visibleMessages.length && conversationID && <div className="omb-empty-thread"><h2>向 {bot?.name ?? 'Bot'} 说点什么</h2><p>你的消息和 Bot 回复会保存在这个会话中。</p></div>}
         </>}
       </div>
-      {conversationID && !messagesDenied && <section className="assistant-composer omb-composer" aria-label="发送对话消息">
-        <form onSubmit={(event) => void handleSubmit(event)}>
+      {conversationID && !messagesDenied && mark === 'archived' && <div className="omb-composer" role="status">
+        此对话已归档，恢复后可以继续交流。
+        <button type="button" className="omb-inline-action" disabled={!preferences.isSuccess || savePreferences.isPending}
+          onClick={() => updatePreferences({ mark: 'none' })}>恢复对话</button>
+      </div>}
+      {conversationID && !messagesDenied && mark !== 'archived' && <section className="assistant-composer omb-composer" aria-label="发送对话消息">
+        <form onSubmit={(event) => { event.preventDefault(); void submitDraft(); }}>
           {outbox.isPending && <p className="omb-outbox-status" role="status">正在检查本地发送队列…</p>}
           {(outbox.isError || outboxActionIssueMessage) && <div className="omb-outbox-error" role="alert">
             <p>{outbox.isError
@@ -1269,23 +1396,30 @@ export function BotAssistant() {
             <p>{modelError}</p>
             <button type="button" className="omb-inline-action" onClick={() => updateBotModelMutation.reset()}>知道了</button>
           </div>}
+          {currentDraft?.workspace_file && <div className="omb-file-reference">
+            <button className="button button-secondary button-small" type="button" onClick={() => setFilesDialog({ key: activeConversationKey, file: currentDraft.workspace_file })}>
+              <MordeIcon name="file" />引用 · {currentDraft.workspace_file.path}</button>
+            <button type="button" className="icon-button" aria-label="移除文件引用" onClick={() => selectFile()}><MordeIcon name="cross" /></button>
+          </div>}
           <label className="sr-only" htmlFor="openmausbot-message">消息内容</label>
           <textarea ref={textarea} id="openmausbot-message" value={content} disabled={!draftKey} onChange={(event) => {
             const text = event.currentTarget.value;
-            if (draftKey) setDrafts((current) => ({ ...current, [draftKey]: { text } }));
+            if (draftKey) setDrafts((current) => ({ ...current, [draftKey]: { ...current[draftKey], text } }));
           }}
             onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
             placeholder={`给 ${bot?.name ?? 'Bot'} 发消息…`} rows={3} />
           <div className="omb-composer-footer">
             <div className="omb-composer-tools" aria-label="输入工具">
-              <AssistantVoiceInput key={`${userID}:${botID}:${conversationID}`} compact disabled={!draftKey}
+              <button type="button" className="icon-button" aria-label="引用工作区文件" title="引用工作区文件" disabled={!draftKey}
+                onClick={() => setFilesDialog({ key: activeConversationKey })}><MordeIcon name="paperclip" /></button>
+              <AssistantVoiceInput requireNative key={`${userID}:${botID}:${conversationID}`} compact disabled={!draftKey}
                 onTranscript={(transcript) => {
                   if (!draftKey || !transcript.trim()) return;
                   const spoken = transcript.trim();
                   setDrafts((items) => {
                     const current = items[draftKey]?.text ?? '';
                     const next = current.trim() ? `${current.trimEnd()} ${spoken}` : spoken;
-                    return { ...items, [draftKey]: { text: next } };
+                    return { ...items, [draftKey]: { ...items[draftKey], text: next } };
                   });
                 }} />
               <label className="omb-composer-model" title="选择会更新当前 Bot 的默认模型，不只是本条消息。">
@@ -1309,6 +1443,9 @@ export function BotAssistant() {
               {composerModelStatus && <span className="omb-model-status" role="status">{composerModelStatus}</span>}
             </div>
             <span className="omb-composer-shortcut">Enter 发送 · Shift + Enter 换行</span>
+            {collaborators.length > 0 && !currentDraft?.workspace_file && <button type="button" className="button button-secondary button-small"
+              disabled={!currentDraft || !content.trim() || outboxUnavailable || composerModelPendingForBot || pendingDrafts.has(currentDraft)}
+              onClick={() => { if (currentDraft) setDelegateDraft({ key: draftKey, draft: currentDraft }); }}>协作发送</button>}
             <button className="button button-primary assistant-send" type="submit" disabled={composerModelPendingForBot || !draftKey || outboxUnavailable || !content.trim() || Boolean(currentDraft && pendingDrafts.has(currentDraft))}>
               发送 <MordeIcon name="spark" />
             </button>
@@ -1323,7 +1460,9 @@ export function BotAssistant() {
           tabs={<nav aria-label="工作区分类" className="omb-workspace-tabs">{(['任务', '文件', '电脑'] as const).map((name) =>
             <button type="button" key={name} aria-pressed={workspaceTab === name} onClick={() => setWorkspaceTab(name)}>{name}</button>)}</nav>}
           workspace={workspaceTab === '任务' ? undefined : <div className="omb-resource-link">
-            {workspaceTab === '文件' ? <><p>查看已同步的文件和目录。文件同步不会自动授予 Bot 访问权限。</p><Link to="/hosts?sync=1">打开文件同步</Link></>
+            {workspaceTab === '文件' ? <><p>查看已同步的文件和目录。文件同步不会自动授予 Bot 访问权限。</p>
+              {selectedConversation && !messagesDenied && <button className="button button-secondary button-small" type="button" onClick={() => setFilesDialog({ key: activeConversationKey })}>查看工作区文件与产物</button>}
+              <Link to="/hosts?sync=1">打开文件同步</Link></>
               : <><p>在资源中查看已连接的电脑和工作区。</p><Link to="/hosts">查看云端电脑</Link></>}
           </div>} />
         {workspaceTab === '任务' && <footer className="omb-task-panel-footer"><Link to="/bot-tasks">打开完整任务列表 <MordeIcon name="chevronRight" /></Link></footer>}
@@ -1363,6 +1502,30 @@ export function BotAssistant() {
       </form>
     </Modal>}
 
+    {delegateDraft && delegateDraft.key === draftKey && delegateDraft.draft === currentDraft && !messagesDenied &&
+      mark !== 'archived' && collaborators.length > 0 && !currentDraft.workspace_file &&
+      <ConfirmBotDelegation candidates={collaborators} text={content.trim()} onClose={() => setDelegateDraft(null)}
+        supportsTools={selectableModels.find(model => model.id === composerModelID)?.capabilities.tools}
+        disabled={outboxUnavailable || composerModelPendingForBot || pendingDrafts.has(currentDraft)}
+        onConfirm={ids => void submitDraft(ids)} />}
+    {filesDialog?.key === activeConversationKey && selectedConversation && !messagesDenied &&
+      <BotAssistantFiles key={activeConversationKey} botID={botID} userID={userID} conversationID={conversationID}
+        initial={filesDialog.file} onClose={() => setFilesDialog(null)} onAttach={mark === 'archived' ? undefined : selectFile} />}
+    {archiveKey === activeConversationKey && selectedConversation && !messagesDenied && <Modal title="归档对话" onClose={() => setArchiveKey('')} closeDisabled={savePreferences.isPending}>
+      <div className="omb-dialog">
+        <p>归档后，「{selectedConversation.title}」将移到已归档列表。历史记录会保留，已受理的任务会继续。恢复后可继续发送消息。</p>
+        {savedParticipants.length > 0 && <p>归档会撤销旧消息的委派授权。取消归档也不会恢复旧授权。</p>}
+        <div className="omb-dialog-actions">
+          <button type="button" className="button button-secondary" disabled={savePreferences.isPending} onClick={() => setArchiveKey('')}>取消</button>
+          <button type="button" className="button button-primary" disabled={!preferences.isSuccess || savePreferences.isPending} onClick={() => updatePreferences({ mark: 'archived' })}>确认归档</button>
+        </div>
+      </div>
+    </Modal>}
+    {teamKey === activeConversationKey && bot && selectedConversation && !messagesDenied && mark !== 'archived' && preferences.isSuccess &&
+      <BotAssistantCollaboration key={activeConversationKey} bots={bots.data?.items ?? []} primary={bot}
+        saved={savedParticipants}
+        pending={savePreferences.isPending} onClose={() => setTeamKey('')}
+        onSave={(ids, draft) => updatePreferences({ participant_bot_ids: ids }, draft)} />}
     {botSettingsOpen && bot && <Modal title="Bot 设置" focusFirstField closeDisabled={updateBotMutation.isPending || updateBotModelMutation.isPending} onClose={() => setBotSettingsOpen(false)}>
       <form className="omb-dialog omb-dialog-settings" onSubmit={submitBotSettings}>
         <p>修改 Morde 中显示的名称和简介。</p>

@@ -199,3 +199,34 @@ func openMausBotTaskUpdatedAt(task app.OpenMausBotRuntimeTask) int64 {
 	}
 	return updatedAt
 }
+
+func (m *OpenMausBotManager) CheckOpenMausBotDelegation(ctx context.Context, owner string, target app.OpenMausBotDelegationTarget, guard string) (string, error) {
+	if !domain.ValidBotProfileID(target.BotID) || !validOpenMausBotThreadID(target.ThreadID) {
+		return "", domain.InvalidArgument("delegation", "Invalid delegation target")
+	}
+	path := "/api/bots/" + target.BotID + "/tasks/" + target.ThreadID + "/active-delegation"
+	method := http.MethodGet
+	var body []byte
+	if guard != "" {
+		if !app.ValidOpenMausBotDigest(guard) {
+			return "", domain.InvalidArgument("guard", "Invalid delegation guard")
+		}
+		method = http.MethodPost
+		body = []byte(`{"guard":"` + guard + `"}`)
+	}
+	raw, status, err := m.doForUser(ctx, owner, method, path, body)
+	if err != nil {
+		return "", err
+	}
+	if status == http.StatusConflict {
+		return "", domain.NewError(domain.CodeConflict, "Active delegation changed")
+	}
+	var result struct {
+		app.OpenMausBotDelegationTarget
+		Guard string `json:"guard"`
+	}
+	if status != http.StatusOK || decodeOpenMausBotJSON(raw, &result) != nil || result.OpenMausBotDelegationTarget != target || !app.ValidOpenMausBotDigest(result.Guard) || guard != "" && result.Guard != guard {
+		return "", errors.New("unconfirmed delegation target")
+	}
+	return result.Guard, nil
+}

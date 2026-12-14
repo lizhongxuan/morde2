@@ -23,15 +23,18 @@ const (
 )
 
 type OpenMausBotConversation struct {
-	ID               string
-	OwnerID          string
-	BotID            string
-	RuntimeID        string
-	CreateRequestKey string
-	Title            string
-	State            OpenMausBotConversationState
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                string
+	OwnerID           string
+	BotID             string
+	RuntimeID         string
+	CreateRequestKey  string
+	ForkSourceID      string
+	Mark              OpenMausBotConversationMark
+	ParticipantBotIDs []string
+	Title             string
+	State             OpenMausBotConversationState
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 type CreateOpenMausBotConversationCommand struct {
@@ -281,6 +284,9 @@ func (s *OpenMausBotService) activeBot(ctx context.Context, ownerID, botID strin
 }
 
 func (s *OpenMausBotService) ensureConversation(ctx context.Context, bot OpenMausBot, value OpenMausBotConversation) (OpenMausBotConversation, error) {
+	if value.ForkSourceID != "" {
+		return OpenMausBotConversation{}, domain.NewError(domain.CodeHostNotReady, "conversation fork result is unconfirmed")
+	}
 	runtimeValue, err := s.runtime.CreateOpenMausBotConversation(ctx, value.OwnerID, bot.RuntimeID, value.Title,
 		openMausBotConversationSendID(value.OwnerID, value.BotID, value.CreateRequestKey))
 	if err != nil {

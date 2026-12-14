@@ -1,11 +1,13 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ApiError } from '../api/client';
 import { isTransientNetworkError } from '../api/errors';
 import {
   listOpenMausBotTasks,
   listOpenMausBotDelegatedTasks,
+  stopOpenMausBotDelegation,
+  type OpenMausBotDelegatedTask,
   listOpenMausBots,
   openMausBotTaskFeedQueryKey,
   type OpenMausBotTask,
@@ -189,6 +191,30 @@ function TaskList(props: {
   </div>;
 }
 
+function StopDelegation({ userID, mainBot, conversation, task }: {
+  userID: string; mainBot: string; conversation: string; task: OpenMausBotDelegatedTask;
+}) {
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const stop = useMutation({
+    mutationFn: () => stopOpenMausBotDelegation(mainBot, conversation, task),
+    retry: false,
+    onSettled: async () => {
+      await Promise.all(['openmausbot-task-feed', 'openmausbot-delegation'].map(name =>
+        client.invalidateQueries({ queryKey: [name, userID] })));
+    },
+  });
+  if (stop.isPending || stop.isSuccess) return <p role="status">{stop.isPending ? '正在停止这次委派…' : '已请求停止，请核对最新任务状态。'}</p>;
+  if (stop.isError) return <p role="alert">未能确认停止结果，请刷新任务后核对。不会自动重试。</p>;
+  return <div className="bot-task-detail-section">
+    {confirm ? <>
+      <p>仅停止 {task.collaborator_name} 的本次委派，其他任务继续执行。</p>
+      <button type="button" className="button button-danger button-small" onClick={() => stop.mutate()}>确认停止委派</button>
+      <button type="button" className="button button-secondary button-small" onClick={() => setConfirm(false)}>取消</button>
+    </> : <button type="button" className="button button-secondary button-small" onClick={() => setConfirm(true)}>停止本次委派</button>}
+  </div>;
+}
+
 function DelegationReport({ userID, item, mainBot, conversation, delegation, events }: {
   userID: string; item: OpenMausBotTask; mainBot: string; conversation: string; delegation: string;
   events?: OpenMausBotTaskEvent[];
@@ -221,6 +247,8 @@ function DelegationReport({ userID, item, mainBot, conversation, delegation, eve
   const sameReceipts = evidence.length > 0 && calls?.length === evidence.length && evidence.every((entry, i) =>
     entry.tool_name === calls[i]?.tool_name && calls[i]?.outcome === (entry.ok ? 'ok' : 'failed'));
   return <>
+    {query.data.can_stop && query.data.stop_guard && <StopDelegation key={query.data.stop_guard} userID={userID}
+      mainBot={mainBot} conversation={conversation} task={query.data} />}
     {state === 'done' && <section className="bot-task-detail-section">
       <h3>Bot 报告</h3><p style={{ whiteSpace: 'pre-wrap' }}>{report.trim() || '未收到可展示的报告。'}</p>
     </section>}

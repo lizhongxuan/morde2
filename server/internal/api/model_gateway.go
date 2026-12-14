@@ -79,6 +79,8 @@ type chatContentBlock struct {
 
 func (h *api) registerModelGateway(group *gin.RouterGroup) {
 	group.POST("/model/v1/chat/completions", h.chatCompletion)
+	group.POST(routineAuthorizationPath, h.authorizeRoutine)
+	group.POST(coordinationAuthorizationPath, h.authorizeCoordination)
 	group.GET("/model/v1/resource-tools", h.openMausBotResourceTools)
 	group.POST("/model/v1/resource-tools/execute", h.openMausBotResourceToolExecute)
 }
@@ -86,7 +88,21 @@ func (h *api) registerModelGateway(group *gin.RouterGroup) {
 func (h *api) chatCompletion(c *gin.Context) {
 	principal, ok := principalFrom(c)
 	var botCapability *app.OpenMausBotModelCapability
-	var botToken string
+	var botToken, coordinationID string
+	coordinationToken := coordinationBearer(c.GetHeader("Authorization"))
+	if coordinationToken != "" && (ok || h.deps.CoordinationAuthority == nil || !localRoutineRequest(c) ||
+		len(c.Request.Header.Values("Authorization")) != 1) {
+		unauthenticated(c)
+		return
+	}
+	var routine *app.OpenMausBotRoutineModelCapability
+	routineToken := routineBearer(c.GetHeader("Authorization"))
+	if routineToken != "" {
+		if ok || h.deps.RoutineAuthority == nil || !localRoutineRequest(c) || len(c.Request.Header.Values("Authorization")) != 1 {
+			unauthenticated(c)
+			return
+		}
+	}
 	if !ok && isOpenMausBotModelCapabilityAuthorization(c.GetHeader("Authorization")) {
 		forwarded := c.GetHeader("Forwarded") != "" || c.GetHeader("X-Forwarded-For") != "" || c.GetHeader("X-Real-IP") != ""
 		if h.deps.OpenMausBotModelCapabilities == nil || h.deps.OpenMausBotModelExecutions == nil ||
@@ -110,7 +126,7 @@ func (h *api) chatCompletion(c *gin.Context) {
 		}
 		botCapability, botToken = &capability, parts[1]
 	}
-	if botCapability == nil && (!ok || (principal.Kind != identity.KindClient && principal.Kind != identity.KindSession)) {
+	if coordinationToken == "" && routineToken == "" && botCapability == nil && (!ok || (principal.Kind != identity.KindClient && principal.Kind != identity.KindSession)) {
 		writeModelGatewayError(c, domain.NewError(domain.CodeUnauthenticated, "user credential required"))
 		return
 	}
@@ -147,12 +163,33 @@ func (h *api) chatCompletion(c *gin.Context) {
 		writeModelGatewayError(c, err)
 		return
 	}
+	if routineToken != "" {
+		bound, err := h.deps.RoutineAuthority.BindActive(c.Request.Context(), routineToken)
+		if err != nil {
+			unauthenticated(c)
+			return
+		}
+		routine = &bound
+		digest := sha256.Sum256([]byte(routine.TurnID + "\x00" + callID))
+		callID = "ombr_" + hex.EncodeToString(digest[:])
+	}
+	if coordinationToken != "" {
+		bound, id, err := h.deps.CoordinationAuthority.BindActive(c.Request.Context(), coordinationToken)
+		if err != nil || !domain.ValidServiceInstanceID(id) {
+			unauthenticated(c)
+			return
+		}
+		botCapability, coordinationID = &bound, id
+		digest := sha256.Sum256([]byte(id + "\x00" + callID))
+		callID = "ombc_" + hex.EncodeToString(digest[:])
+	}
 	// OpenMausBot commonly omits max_tokens. Its default must fit the gateway's
 	// interactive cap instead of using the much larger Task output ceiling.
-	if botCapability != nil && request.MaxTokens == nil && request.MaxCompletionTokens == nil {
+	defaultOutput := (botCapability != nil || routine != nil) && request.MaxTokens == nil && request.MaxCompletionTokens == nil
+	if defaultOutput {
 		modelRequest.MaxOutputTokens = app.MaxModelInteractiveOutputTokens
 	}
-	if botCapability != nil {
+	if botToken != "" {
 		messageID, executionID, verifyErr := h.deps.OpenMausBotModelExecutions.OpenMausBotModelExecution(c.Request.Context(), *botCapability)
 		if verifyErr == nil {
 			var bound app.OpenMausBotModelCapability
@@ -167,12 +204,14 @@ func (h *api) chatCompletion(c *gin.Context) {
 		}
 	}
 	call := app.ModelCall{Source: app.ModelCallClient, Principal: principal, ModelID: request.Model,
-		CallID: callID, RawRequest: raw, Request: modelRequest}
+		CallID: callID, RawRequest: raw, Request: modelRequest, OpenMausBotDefaultOutput: defaultOutput, CoordinationTurnID: coordinationID}
 	if botCapability != nil {
 		call.Source, call.Principal, call.OpenMausBot = app.ModelCallOpenMausBot, identity.Principal{}, botCapability
+	} else if routine != nil {
+		call.Source, call.Principal, call.OpenMausBotRoutineCapability = app.ModelCallOpenMausBotRoutine, identity.Principal{}, routine
 	}
 	writer := chatCompletionStream{context: c, model: request.Model, id: call.CallID}
-	if request.Stream && botCapability == nil {
+	if request.Stream && botCapability == nil && routine == nil {
 		call.Request.OnTextDelta = writer.textDelta
 	}
 	response, err := h.deps.ModelGateway.Complete(c.Request.Context(), call)
@@ -184,7 +223,14 @@ func (h *api) chatCompletion(c *gin.Context) {
 		}
 		return
 	}
-	if botCapability != nil {
+	if coordinationToken != "" {
+		current, id, err := h.deps.CoordinationAuthority.BindActive(c.Request.Context(), coordinationToken)
+		if err != nil || id != coordinationID || current != *botCapability {
+			unauthenticated(c)
+			return
+		}
+	}
+	if botToken != "" {
 		current, err := h.deps.OpenMausBotModelCapabilities.Verify(c.Request.Context(), botToken)
 		var messageID, executionID string
 		if err == nil {
@@ -196,6 +242,13 @@ func (h *api) chatCompletion(c *gin.Context) {
 		if err != nil || current.TurnID != botCapability.TurnID || current.RuntimeMessageID != botCapability.RuntimeMessageID ||
 			current.RuntimeExecutionID != botCapability.RuntimeExecutionID {
 			writeModelGatewayError(c, domain.NewError(domain.CodeUnauthenticated, "OpenMausBot model authorization is unavailable"))
+			return
+		}
+	}
+	if routine != nil {
+		current, err := h.deps.RoutineAuthority.BindActive(c.Request.Context(), routineToken)
+		if err != nil || current != *routine {
+			unauthenticated(c)
 			return
 		}
 	}

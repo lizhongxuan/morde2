@@ -300,7 +300,7 @@ func (m *OpenMausBotManager) CreateOpenMausBotRoutine(ctx context.Context, owner
 	if err != nil {
 		return app.OpenMausBotRuntimeRoutine{}, fmt.Errorf("encode OpenMausBot routine request: %w", err)
 	}
-	response, status, err := m.doForUser(ctx, ownerID, http.MethodPost, "/api/bots/"+botID+"/routines", body)
+	response, status, err := m.doForUser(ctx, ownerID, http.MethodPost, "/api/routines", body)
 	if err != nil {
 		return app.OpenMausBotRuntimeRoutine{}, err
 	}
@@ -329,6 +329,9 @@ func (m *OpenMausBotManager) CreateOpenMausBotRoutine(ctx context.Context, owner
 		!validOpenMausBotRoutineTimestamp(routine.UpdatedAt) || !validOpenMausBotRoutineOptionalTimestamp(routine.NextRunAt) {
 		return app.OpenMausBotRuntimeRoutine{}, errors.New("OpenMausBot returned an invalid routine create result")
 	}
+	if err := m.registerRoutine(ownerID, botID); err != nil {
+		return app.OpenMausBotRuntimeRoutine{}, fmt.Errorf("register durable routine owner: %w", err)
+	}
 	return app.OpenMausBotRuntimeRoutine{ID: routine.ID, BotID: routine.BotID, Target: routine.Target, Name: routine.Name,
 		Enabled: routine.Enabled, ScheduleType: routine.Schedule.Type, NextRunAt: routine.NextRunAt, UpdatedAt: routine.UpdatedAt}, nil
 }
@@ -350,7 +353,7 @@ func (m *OpenMausBotManager) RunOpenMausBotRoutine(ctx context.Context, ownerID,
 	if err != nil {
 		return app.OpenMausBotRuntimeRoutineRun{}, fmt.Errorf("encode OpenMausBot routine run request: %w", err)
 	}
-	path := "/api/bots/" + botID + "/routines/" + routineID + "/runs"
+	path := "/api/routines/" + routineID + "/run"
 	response, status, err := m.doForUser(ctx, ownerID, http.MethodPost, path, body)
 	if err != nil {
 		return app.OpenMausBotRuntimeRoutineRun{}, err
@@ -508,4 +511,10 @@ func validOpenMausBotRoutineTimestamp(value int64) bool {
 
 func validOpenMausBotRoutineOptionalTimestamp(value *int64) bool {
 	return value == nil || validOpenMausBotRoutineTimestamp(*value)
+}
+
+const routineExecutionPath = "/api/morde/routine-executions/"
+
+func validRoutinePathID(id string) bool {
+	return validOpenMausBotRequestID(id) && !strings.ContainsAny(id, ".:")
 }

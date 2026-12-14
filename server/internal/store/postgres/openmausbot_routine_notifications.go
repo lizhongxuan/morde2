@@ -21,7 +21,7 @@ func (s *Store) ClaimOpenMausBotRoutineNotificationScans(ctx context.Context, wo
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `INSERT INTO openmausbot_routine_notification_scans(owner_id,bot_id)
-SELECT owner_id,bot_id FROM openmausbot_bot_mappings WHERE state='active'
+SELECT owner_id,bot_id FROM openmausbot_bot_mappings WHERE state='active' AND scope_key=''
 ON CONFLICT (bot_id) DO NOTHING`); err != nil {
 		return nil, fmt.Errorf("seed OpenMausBot routine notification scans: %w", err)
 	}
@@ -29,7 +29,8 @@ ON CONFLICT (bot_id) DO NOTHING`); err != nil {
   SELECT scan.bot_id
   FROM openmausbot_routine_notification_scans scan
   JOIN openmausbot_bot_mappings mapping ON mapping.bot_id=scan.bot_id AND mapping.owner_id=scan.owner_id
-  WHERE mapping.state='active' AND scan.next_scan_at<=clock_timestamp()
+  JOIN users u ON u.id=scan.owner_id AND u.status='approved'
+  WHERE mapping.state='active' AND mapping.scope_key='' AND scan.next_scan_at<=clock_timestamp()
     AND (scan.claim_expires_at IS NULL OR scan.claim_expires_at<=clock_timestamp())
   ORDER BY scan.next_scan_at,scan.bot_id
   LIMIT $2 FOR UPDATE OF scan SKIP LOCKED
@@ -38,7 +39,7 @@ UPDATE openmausbot_routine_notification_scans scan
 SET claim_owner=$1,claim_version=scan.claim_version+1,
   claim_expires_at=clock_timestamp()+$3::double precision * interval '1 second'
 FROM due,openmausbot_bot_mappings mapping
-WHERE scan.bot_id=due.bot_id AND mapping.bot_id=scan.bot_id AND mapping.owner_id=scan.owner_id AND mapping.state='active'
+WHERE scan.bot_id=due.bot_id AND mapping.bot_id=scan.bot_id AND mapping.owner_id=scan.owner_id AND mapping.state='active' AND mapping.scope_key=''
 RETURNING mapping.owner_id,mapping.bot_id,mapping.upstream_bot_id,scan.claim_version`,
 		workerID, limit, lease.Seconds())
 	if err != nil {

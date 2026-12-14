@@ -27,6 +27,7 @@ type syntheticResourceHost struct {
 	file                         workspace.File
 	content                      []byte
 	onRead                       func()
+	onHead                       func()
 	reads                        int
 }
 
@@ -40,6 +41,9 @@ func (h *syntheticResourceHost) ReadTaskFence(_ context.Context, ownerID, hostID
 func (h *syntheticResourceHost) ReadOpenMausBotResourceWorkspaceHead(_ context.Context, ownerID, hostID, workspaceID string) (int64, int64, error) {
 	if ownerID != h.ownerID || hostID != h.hostID || workspaceID != h.workspaceID {
 		return 0, 0, domain.NewError(domain.CodeForbidden, "unexpected Workspace")
+	}
+	if h.onHead != nil {
+		h.onHead()
 	}
 	return 1, 7, nil
 }
@@ -60,6 +64,20 @@ func (h *syntheticResourceHost) ReadOpenMausBotResourceWorkspaceFile(ctx context
 		h.onRead()
 	}
 	return h.file, h.content, nil
+}
+
+type resourceSettlementObserver struct {
+	*Store
+	onSuccess func()
+}
+
+func (s resourceSettlementObserver) SettleOpenMausBotResourceOperation(ctx context.Context, key app.OpenMausBotResourceOperationKey,
+	lease int64, status task.OperationStatus, metadata json.RawMessage) (app.OpenMausBotResourceOperationRecord, error) {
+	value, err := s.Store.SettleOpenMausBotResourceOperation(ctx, key, lease, status, metadata)
+	if err == nil && status == task.OperationSucceeded && s.onSuccess != nil {
+		s.onSuccess()
+	}
+	return value, err
 }
 
 func TestOpenMausBotResourceExecutionThroughPostgres(t *testing.T) {
@@ -91,7 +109,8 @@ func TestOpenMausBotResourceExecutionThroughPostgres(t *testing.T) {
 		fence: app.AgentHostFence{RuntimeGeneration: 1, RuntimeInstanceID: "123e4567-e89b-12d3-a456-426614174000", AIAllowed: true},
 		file: workspace.File{Kind: workspace.FileKindRegular, Path: "example.md", Mode: 0644,
 			SizeBytes: chunk.SizeBytes, SHA256: chunk.SHA256, Chunks: []workspace.Chunk{chunk}}, content: []byte(content)}
-	exec, err := app.NewOpenMausBotResourceToolExecutionService(resources, reader, reader, store)
+	ledger := &resourceSettlementObserver{Store: store}
+	exec, err := app.NewOpenMausBotResourceToolExecutionService(resources, reader, reader, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,15 +152,34 @@ func TestOpenMausBotResourceExecutionThroughPostgres(t *testing.T) {
 	if result, err := exec.Execute(ctx, token, "call-success", name, args); err != nil || result != content {
 		t.Fatalf("authorized read returned %d bytes, error %v", len(result), err)
 	}
-	reader.onRead = func() {
+	revokeMembership := func() {
 		if _, err := pool.Exec(ctx, "UPDATE host_members SET revoked_at=clock_timestamp() WHERE host_id=$1 AND user_id=$2", host.ID, owner.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	deny("call-membership", name, args, domain.CodeForbidden, app.OpenMausBotResourceDenialDelegationDenied)
-	if _, err := pool.Exec(ctx, "UPDATE host_members SET revoked_at=NULL WHERE host_id=$1 AND user_id=$2", host.ID, owner.ID); err != nil {
-		t.Fatal(err)
+	restoreMembership := func() {
+		if _, err := pool.Exec(ctx, "UPDATE host_members SET revoked_at=NULL WHERE host_id=$1 AND user_id=$2", host.ID, owner.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
+	reader.onRead = revokeMembership
+	deny("call-membership", name, args, domain.CodeForbidden, app.OpenMausBotResourceDenialDelegationDenied)
+	restoreMembership()
+	// Change membership while validating the final Workspace head, including
+	// on an idempotent retry of a previously successful read.
+	for _, call := range []string{"call-membership-head", "call-success"} {
+		reader.onRead = func() { reader.onHead = revokeMembership }
+		deny(call, name, args, domain.CodeForbidden, app.OpenMausBotResourceDenialDelegationDenied)
+		reader.onHead = nil
+		restoreMembership()
+	}
+	// A successful ledger entry cannot authorize the release of bytes if
+	// membership is revoked immediately after committing that entry.
+	reader.onRead = nil
+	ledger.onSuccess = revokeMembership
+	deny("call-membership-settled", name, args, domain.CodeForbidden, app.OpenMausBotResourceDenialDelegationDenied)
+	ledger.onSuccess = nil
+	restoreMembership()
 	reader.onRead = func() {
 		if _, err := resources.Revoke(ctx, principal, app.RevokeOpenMausBotResourceGrantCommand{
 			BotID: botID, HostID: host.ID, WorkspaceID: ws.ID, ExpectedVersion: grant.Version}); err != nil {
@@ -150,11 +188,13 @@ func TestOpenMausBotResourceExecutionThroughPostgres(t *testing.T) {
 	}
 	deny("call-revoked", name, args, domain.CodeForbidden, app.OpenMausBotResourceDenialGrantRejected)
 	deny("call-success", name, args, domain.CodeForbidden, app.OpenMausBotResourceDenialGrantRejected)
-	if reader.reads != 3 {
+	if reader.reads != 6 {
 		t.Fatalf("unexpected reads after revocation: %d", reader.reads)
 	}
 	for id, want := range map[string]task.OperationStatus{
-		"call-success": task.OperationSucceeded, "call-membership": task.OperationFailed, "call-revoked": task.OperationCancelled,
+		"call-success": task.OperationSucceeded, "call-membership": task.OperationFailed,
+		"call-membership-settled": task.OperationSucceeded,
+		"call-membership-head":    task.OperationFailed, "call-revoked": task.OperationCancelled,
 	} {
 		record, err := store.GetOpenMausBotResourceOperation(ctx, app.OpenMausBotResourceOperationKey{OwnerID: owner.ID, CapabilityID: cap.ID, ToolCallID: id})
 		if err != nil || record.Status != want || record.ResultAvailable {

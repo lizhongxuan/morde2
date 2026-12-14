@@ -490,7 +490,7 @@ func (m *OpenMausBotManager) stateForUser(ownerID string) (openMausBotInstanceSt
 		return openMausBotInstanceState{}, nil, errors.New("OpenMausBot runtime stopped")
 	default:
 	}
-	if err := m.verifyInstance(key, instance.state); err != nil {
+	if err := m.refreshBridgeBinding(key, instance); err != nil {
 		return openMausBotInstanceState{}, nil, err
 	}
 	return instance.state, instance.done, nil
@@ -830,6 +830,9 @@ func (m *OpenMausBotManager) doOpenMausBotState(ctx context.Context, ownerID str
 	request.Header.Set(OpenMausBotCapabilityHeader, state.Capability)
 	if modelCapability != "" {
 		request.Header.Set(openMausBotModelCapabilityHeader, modelCapability)
+		if app.OpenMausBotDelegationRequested(ctx) && method == http.MethodPost && strings.HasSuffix(path, "/messages") {
+			request.Header.Set("X-Morde-Delegation-Requested", "1")
+		}
 	}
 	if resourceCapability != "" {
 		request.Header.Set(openMausBotResourceCapabilityHeader, resourceCapability)
@@ -962,8 +965,14 @@ func validOpenMausBotClientPath(path string) bool {
 		case 1:
 			return len(query) == 0 || (len(query) == 1 && len(query["messages"]) == 1 && query.Get("messages") == "0")
 		case 2:
-			return len(query) == 0 && (parts[1] == "profile" || parts[1] == "model" || parts[1] == "messages" || parts[1] == "tasks" || parts[1] == "skills" || parts[1] == "routines")
+			if parts[1] == "memory-mode" {
+				return parsed.RawQuery == "" && !parsed.ForceQuery
+			}
+			return len(query) == 0 && (parts[1] == "profile" || parts[1] == "model" || parts[1] == "messages" || parts[1] == "tasks" || parts[1] == "skills")
 		case 3:
+			if parts[1] == "private-skills" {
+				return validOpenMausBotSettingsSkillName(parts[2]) && parsed.RawQuery == "" && !parsed.ForceQuery
+			}
 			if parts[1] == "tasks" {
 				return len(query) == 0 && validOpenMausBotThreadID(parts[2])
 			}
@@ -975,8 +984,11 @@ func validOpenMausBotClientPath(path string) bool {
 			}
 			return false
 		case 4:
-			if parts[1] == "routines" && validOpenMausBotRequestID(parts[2]) && parts[3] == "runs" {
-				return len(query) == 0
+			if parts[1] == "tasks" && validOpenMausBotThreadID(parts[2]) && parts[3] == "active-delegation" {
+				return parsed.RawQuery == "" && !parsed.ForceQuery
+			}
+			if parts[1] == "tasks" && validOpenMausBotThreadID(parts[2]) && parts[3] == "forks" {
+				return parsed.RawQuery == "" && !parsed.ForceQuery
 			}
 			if parts[1] != "requests" || !validOpenMausBotSendID(parts[2]) {
 				return false
@@ -986,7 +998,16 @@ func validOpenMausBotClientPath(path string) bool {
 			return false
 		}
 	}
+	if strings.HasPrefix(parsed.Path, coordinationExecutionPath) {
+		return parsed.RawQuery == "" && !parsed.ForceQuery && validRoutinePathID(strings.TrimPrefix(parsed.Path, coordinationExecutionPath))
+	}
+	if strings.HasPrefix(parsed.Path, routineExecutionPath) {
+		return parsed.RawQuery == "" && !parsed.ForceQuery && validRoutinePathID(strings.TrimPrefix(parsed.Path, routineExecutionPath))
+	}
 	if parsed.Path == "/api/routines" {
+		if parsed.RawQuery == "" {
+			return !parsed.ForceQuery
+		}
 		query := parsed.Query()
 		if len(query) != 1 || len(query["since"]) != 1 {
 			return false
@@ -1035,7 +1056,8 @@ func validOpenMausBotClientPath(path string) bool {
 		return true
 	}
 	if strings.HasPrefix(parsed.Path, "/api/routines/") {
-		return len(parsed.Query()) == 0 && validOpenMausBotRequestID(strings.TrimPrefix(parsed.Path, "/api/routines/"))
+		id := strings.TrimSuffix(strings.TrimPrefix(parsed.Path, "/api/routines/"), "/run")
+		return parsed.RawQuery == "" && !parsed.ForceQuery && validRoutinePathID(id)
 	}
 	if strings.HasPrefix(parsed.Path, "/api/threads/") {
 		tail := strings.TrimPrefix(parsed.Path, "/api/threads/")
@@ -1093,16 +1115,17 @@ func validOpenMausBotClientMethod(method, path string) bool {
 			return method == http.MethodDelete && len(parsed.Query()) == 0
 		case 2:
 			switch parts[1] {
-			case "profile", "model":
+			case "profile", "model", "memory-mode":
 				return method == http.MethodPatch && parsed.RawQuery == "" && !parsed.ForceQuery
 			case "messages", "tasks":
 				return method == http.MethodPost
-			case "routines":
-				return method == http.MethodPost && len(parsed.Query()) == 0
 			case "skills":
 				return method == http.MethodGet
 			}
 		case 3:
+			if parts[1] == "private-skills" {
+				return method == http.MethodPatch && validOpenMausBotClientPath(path)
+			}
 			switch parts[1] {
 			case "tasks":
 				return method == http.MethodPatch || method == http.MethodDelete
@@ -1112,21 +1135,29 @@ func validOpenMausBotClientMethod(method, path string) bool {
 				return method == http.MethodGet
 			}
 		case 4:
-			if parts[1] == "routines" && validOpenMausBotRequestID(parts[2]) && parts[3] == "runs" {
-				return method == http.MethodPost && len(parsed.Query()) == 0
+			if parts[1] == "tasks" && validOpenMausBotThreadID(parts[2]) && parts[3] == "active-delegation" {
+				return (method == http.MethodGet || method == http.MethodPost) && parsed.RawQuery == "" && !parsed.ForceQuery
+			}
+			if parts[1] == "tasks" && validOpenMausBotThreadID(parts[2]) && parts[3] == "forks" {
+				return method == http.MethodPost && parsed.RawQuery == "" && !parsed.ForceQuery
 			}
 			return parts[1] == "requests" && parts[3] == "interrupt" && method == http.MethodPost
 		}
 		return false
 	}
+	if strings.HasPrefix(pathOnly, routineExecutionPath) || strings.HasPrefix(pathOnly, coordinationExecutionPath) {
+		return method == http.MethodGet && validOpenMausBotClientPath(path)
+	}
 	if pathOnly == "/api/routines" {
-		return method == http.MethodGet
+		return (method == http.MethodGet && parsed.RawQuery != "" || method == http.MethodPost && parsed.RawQuery == "") &&
+			validOpenMausBotClientPath(path)
 	}
 	if pathOnly == "/api/inbox" {
 		return method == http.MethodGet && validOpenMausBotClientPath(path)
 	}
 	if strings.HasPrefix(pathOnly, "/api/routines/") {
-		return method == http.MethodPatch && validOpenMausBotClientPath(path)
+		run := strings.HasSuffix(pathOnly, "/run")
+		return (run && method == http.MethodPost || !run && method == http.MethodPatch) && validOpenMausBotClientPath(path)
 	}
 	if strings.HasPrefix(pathOnly, "/api/threads/") {
 		if strings.HasSuffix(pathOnly, "/respond") {

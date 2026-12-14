@@ -44,6 +44,7 @@ const (
 var ErrOpenMausBotRuntimeBusy = errors.New("OpenMausBot refused the message because the Bot is busy")
 
 type OpenMausBotMessageDelivery struct {
+	DelegationRequested    bool
 	OwnerID                string
 	BotID                  string
 	ConversationID         string
@@ -141,12 +142,36 @@ type OpenMausBotMessageStore interface {
 	ReconcileOpenMausBotMessageAccepted(context.Context, string, string, string, string, string, string, string) (OpenMausBotMessageDelivery, error)
 }
 
+type openMausBotDelegationKey struct{}
+
+// OpenMausBotDelegationRequested only controls advertising the tool. Execution
+// must still validate the durable send, collaborator and current authorization.
+func OpenMausBotDelegationRequested(ctx context.Context) bool {
+	requested, _ := ctx.Value(openMausBotDelegationKey{}).(bool)
+	return requested
+}
+
+func (s *OpenMausBotService) OpenMausBotDelegationWriteEnabled() bool {
+	return s != nil && s.delegationWriteEnabled
+}
+
+// SetDelegationWriteEnabled is configured before the server accepts requests.
+func (s *OpenMausBotService) SetDelegationWriteEnabled(enabled bool) {
+	s.delegationWriteEnabled = enabled
+}
+
+type openMausBotDelegatedMessageStore interface {
+	ReserveOpenMausBotDelegatedMessage(context.Context, string, SendOpenMausBotMessageCommand, string, []byte) (OpenMausBotMessageDelivery, bool, error)
+}
+
 type SendOpenMausBotMessageCommand struct {
 	BotID           string
 	ConversationID  string
 	ClientMessageID string
 	IdempotencyKey  string
 	Text            string
+	DelegatedBotIDs []string
+	WorkspaceFile   *OpenMausBotWorkspaceFileReference
 }
 
 func (s *OpenMausBotService) ListConversationMessages(ctx context.Context, principal identity.Principal, botID, conversationID, before string, limit int) (OpenMausBotConversationMessagePage, error) {
@@ -421,6 +446,23 @@ func (s *OpenMausBotService) SendConversationMessage(ctx context.Context, princi
 	if !ok || !storeOK || !modelRuntimeOK || s.modelCapabilities == nil {
 		return OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeHostNotReady, "OpenMausBot messaging is unavailable")
 	}
+	if command.WorkspaceFile != nil {
+		if _, supported := s.runtime.(OpenMausBotResourceCapabilityRuntime); !supported || s.resourceCapabilities == nil {
+			return OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeHostNotReady, "workspace file access unavailable")
+		}
+		if _, err := s.ReadConversationWorkspaceFiles(ctx, principal, conversationFileQuery(command.BotID, command.ConversationID, command.WorkspaceFile)); err != nil {
+			return OpenMausBotMessageDelivery{}, false, err
+		}
+		command.Text, err = encodeOpenMausBotFile(command.Text, *command.WorkspaceFile)
+		if err != nil {
+			return OpenMausBotMessageDelivery{}, false, err
+		}
+		if len(command.Text) > 100_000 {
+			return OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeRequestTooLarge, "message with file exceeds limit")
+		}
+	} else if _, ref := decodeOpenMausBotFile(command.Text); ref != nil {
+		return OpenMausBotMessageDelivery{}, false, domain.InvalidArgument("workspace_file", "select an authorized workspace file")
+	}
 	payload, err := json.Marshal(struct {
 		ClientMessageID string `json:"client_message_id"`
 		IdempotencyKey  string `json:"idempotency_key"`
@@ -431,8 +473,34 @@ func (s *OpenMausBotService) SendConversationMessage(ctx context.Context, princi
 	}
 	hash := sha256.Sum256(payload)
 	sendID := openMausBotMessageSendID(principal.UserID, command.BotID, command.ConversationID, command.ClientMessageID)
-	delivery, replayed, err := store.ReserveOpenMausBotMessage(ctx, principal.UserID, command.BotID, command.ConversationID,
-		command.ClientMessageID, command.IdempotencyKey, sendID, command.Text, hash[:])
+	var delivery OpenMausBotMessageDelivery
+	var replayed bool
+	if command.DelegatedBotIDs != nil {
+		if !s.OpenMausBotDelegationWriteEnabled() {
+			return OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeForbidden, "message delegation is disabled")
+		}
+		if err := validateConversationPrincipal(principal, identity.ScopeTaskRead); err != nil {
+			return OpenMausBotMessageDelivery{}, false, err
+		}
+		if len(command.DelegatedBotIDs) < 1 || len(command.DelegatedBotIDs) > 4 || command.WorkspaceFile != nil {
+			return OpenMausBotMessageDelivery{}, false, domain.InvalidArgument("delegated_bot_ids", "select one to four collaborators for a text message")
+		}
+		seen := map[string]bool{command.BotID: true}
+		for _, id := range command.DelegatedBotIDs {
+			if !validOpenMausBotID(id) || seen[id] {
+				return OpenMausBotMessageDelivery{}, false, domain.InvalidArgument("delegated_bot_ids", "invalid collaborator")
+			}
+			seen[id] = true
+		}
+		delegateStore, ok := store.(openMausBotDelegatedMessageStore)
+		if !ok {
+			return OpenMausBotMessageDelivery{}, false, domain.NewError(domain.CodeHostNotReady, "delegation unavailable")
+		}
+		delivery, replayed, err = delegateStore.ReserveOpenMausBotDelegatedMessage(ctx, principal.UserID, command, sendID, hash[:])
+	} else {
+		delivery, replayed, err = store.ReserveOpenMausBotMessage(ctx, principal.UserID, command.BotID, command.ConversationID,
+			command.ClientMessageID, command.IdempotencyKey, sendID, command.Text, hash[:])
+	}
 	if err != nil {
 		return OpenMausBotMessageDelivery{}, false, err
 	}
@@ -476,7 +544,8 @@ func (s *OpenMausBotService) SendConversationMessage(ctx context.Context, princi
 		failed := rejectUndispatchedOpenMausBotMessage(ctx, store, s.modelCapabilities, s.resourceCapabilities, delivery)
 		return failed, replayed, domain.NewError(domain.CodeHostNotReady, "OpenMausBot resource capability is unavailable")
 	}
-	receipt, err := s.sendOpenMausBotMessageWithCapabilities(ctx, modelRuntime, principal.UserID, bot.RuntimeID,
+	sendCtx := context.WithValue(ctx, openMausBotDelegationKey{}, delivery.DelegationRequested)
+	receipt, err := s.sendOpenMausBotMessageWithCapabilities(sendCtx, modelRuntime, principal.UserID, bot.RuntimeID,
 		conversation.RuntimeID, delivery.SendID, command.Text, modelCapability, resourceCapability)
 	sendErr := err
 	if sendErr != nil {
@@ -567,6 +636,16 @@ func (s *OpenMausBotService) dispatchOpenMausBotQueuedMessage(ctx context.Contex
 		_, _, err := store.CompleteOpenMausBotMessageDispatch(ctx, claim, OpenMausBotMessageDispositionRejected, "", "", time.Time{})
 		return err
 	}
+	if delivery.DelegationRequested && !s.OpenMausBotDelegationWriteEnabled() {
+		_, _, finishErr := store.CompleteOpenMausBotMessageDispatch(ctx, claim, OpenMausBotMessageDispositionRejected, "", "", time.Time{})
+		return finishErr
+	}
+	if _, ref := decodeOpenMausBotFile(delivery.Content); ref != nil {
+		if _, err := s.attachmentReader.readConversationFiles(ctx, delivery.OwnerID, conversationFileQuery(bot.ID, conversation.ID, ref)); err != nil || s.resourceCapabilities == nil {
+			_, _, finishErr := store.CompleteOpenMausBotMessageDispatch(ctx, claim, OpenMausBotMessageDispositionRejected, "", "", time.Time{})
+			return finishErr
+		}
+	}
 	capability, err := s.modelCapabilities.IssueForDispatch(ctx, claim, bot.RuntimeID, conversation.RuntimeID)
 	if err != nil {
 		if domain.CodeOf(err) == domain.CodeForbidden {
@@ -595,7 +674,8 @@ func (s *OpenMausBotService) dispatchOpenMausBotQueuedMessage(ctx context.Contex
 		return errors.Join(resourceErr, modelErr, domain.NewError(domain.CodeConflict, "OpenMausBot message dispatch lease expired"))
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	receipt, sendErr := s.sendOpenMausBotMessageWithCapabilities(callCtx, modelRuntime, delivery.OwnerID, bot.RuntimeID,
+	sendCtx := context.WithValue(callCtx, openMausBotDelegationKey{}, delivery.DelegationRequested)
+	receipt, sendErr := s.sendOpenMausBotMessageWithCapabilities(sendCtx, modelRuntime, delivery.OwnerID, bot.RuntimeID,
 		conversation.RuntimeID, delivery.SendID, delivery.Content, capability, resourceCapability)
 	cancel()
 	if sendErr != nil {
@@ -898,6 +978,19 @@ func attachOpenMausBotMessageDelivery(payload json.RawMessage, delivery OpenMaus
 	state, err := json.Marshal(delivery.State)
 	if err != nil {
 		return nil, err
+	}
+	var text string
+	if string(fields["role"]) == `"user"` && json.Unmarshal(fields["text"], &text) == nil {
+		if body, ref := decodeOpenMausBotFile(text); ref != nil {
+			fields["text"], err = json.Marshal(body)
+			if err != nil {
+				return nil, err
+			}
+			fields["workspace_file"], err = json.Marshal(ref)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	fields["client_message_id"] = clientID
 	fields["delivery_state"] = state

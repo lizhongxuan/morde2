@@ -1,0 +1,9 @@
+.omb-files-dialog { overflow-wrap: anywhere; }
+.omb-file-picker, .omb-file-preview { max-height: 44vh; overflow: auto; margin: 0; border: 1px solid var(--line, #dce4ef); border-radius: 10px; }
+.omb-file-preview { padding: 12px; white-space: pre-wrap; font-size: 13px; line-height: 1.65; }
+.omb-file-picker button { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; padding: 10px; font-size: 13px; border: 0; background: transparent; color: inherit; }
+.omb-file-picker button:enabled:hover { background: #ebf3ff; color: #1856ce; }
+.omb-file-picker button:disabled { opacity: .65; }
+.omb-file-picker button span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.omb-file-reference { display: flex; gap: 4px; align-items: center; min-width: 0; }
+.omb-file-reference button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

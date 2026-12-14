@@ -61,6 +61,7 @@ type openMausBotDelegatedTaskResponse struct {
 	Evidence           []openMausBotDelegatedTaskEvidenceResponse `json:"evidence"`
 	EvidenceTruncated  bool                                       `json:"evidence_truncated"`
 	CanStop            bool                                       `json:"can_stop"`
+	StopGuard          string                                     `json:"stop_guard,omitempty"`
 	StopUnavailableWhy string                                     `json:"stop_unavailable_reason"`
 }
 
@@ -119,6 +120,8 @@ type openMausBotTaskFeedCursor struct {
 // existing API dependency interface.
 func registerOpenMausBotTaskRoutes(group *gin.RouterGroup, service OpenMausBotConversationTaskService) {
 	group.GET("/bots/:id/conversations/:conversation_id/delegated-tasks", listOpenMausBotDelegatedTasks(service))
+	stop, _ := service.(openMausBotDelegationStopper)
+	group.POST("/bots/:id/conversations/:conversation_id/delegated-tasks/stop", stopOpenMausBotDelegation(stop))
 }
 
 func registerOpenMausBotTaskFeedRoutes(group *gin.RouterGroup, service OpenMausBotTaskFeedService) {
@@ -424,6 +427,11 @@ func listOpenMausBotDelegatedTasks(service OpenMausBotConversationTaskService) g
 				StatusConsistent: task.StatusConsistent, ResultReport: task.ResultReport, ResultVerified: false,
 				Evidence: make([]openMausBotDelegatedTaskEvidenceResponse, 0, len(task.Evidence)), EvidenceTruncated: task.EvidenceTruncated,
 				CanStop: false, StopUnavailableWhy: "no_guarded_active_turn_snapshot"}
+			if task.CanStop && task.StatusConsistent && task.DetailsAvailable && task.State == app.OpenMausBotDelegationWorking && app.ValidOpenMausBotDigest(task.StopGuard) {
+				item.CanStop = true
+				item.StopGuard = task.StopGuard
+				item.StopUnavailableWhy = ""
+			}
 			if task.WaitingOn != nil {
 				item.WaitingOn = &openMausBotDelegatedTaskWaitingOnResponse{Kind: task.WaitingOn.Kind, Name: task.WaitingOn.Name}
 			}
@@ -435,5 +443,52 @@ func listOpenMausBotDelegatedTasks(service OpenMausBotConversationTaskService) g
 		}
 		c.Header("Cache-Control", "private, no-store")
 		c.JSON(http.StatusOK, response)
+	}
+}
+
+type openMausBotDelegationStopper interface {
+	StopDelegation(context.Context, identity.Principal, app.StopOpenMausBotDelegationCommand) error
+}
+
+func stopOpenMausBotDelegation(service openMausBotDelegationStopper) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		principal, ok := principalFrom(c)
+		if !ok {
+			unauthenticated(c)
+			return
+		}
+		botID, ok := safeID(c, "id", domain.ValidBotProfileID)
+		if !ok {
+			return
+		}
+		conversationID, ok := safeIDParam(c, "conversation_id", "conversation_id", domain.ValidConversationID)
+		if !ok {
+			return
+		}
+		var body struct {
+			DelegationID      string `json:"delegation_id"`
+			CollaboratorBotID string `json:"collaborator_bot_id"`
+			Guard             string `json:"stop_guard"`
+		}
+		if !decodeStrictTaskJSON(c, &body) {
+			return
+		}
+		if c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery {
+			writeError(c, domain.InvalidArgument("query", "Unexpected query"))
+			return
+		}
+		if service == nil {
+			writeError(c, domain.NewError(domain.CodeHostNotReady, "Delegation control unavailable"))
+			return
+		}
+		err := service.StopDelegation(c.Request.Context(), principal, app.StopOpenMausBotDelegationCommand{
+			BotID: botID, ConversationID: conversationID, DelegationID: body.DelegationID, CollaboratorBotID: body.CollaboratorBotID, Guard: body.Guard,
+		})
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
 	}
 }

@@ -237,6 +237,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/conversations/{conversation_id}/delegated-tasks/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                conversation_id: components["schemas"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop only the active child execution observed by this owner */
+        post: operations["stopOpenMausBotDelegation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/conversations/{conversation_id}/delegated-tasks": {
         parameters: {
             query?: never;
@@ -249,7 +269,7 @@ export interface paths {
         };
         /**
          * Read delegated task status for one mapped Bot conversation
-         * @description Morde reconstructs direct delegations from the owner-mapped parent transcript, then links a collaborator only when its public Bot task snapshot matches the parent Bot, thread, and handoff id. State comes from OpenMausBot's handoff status. Result text is labeled as a Bot report and is never verification; evidence contains metadata from actual child-thread tool receipts. The 0.1.198 public task snapshot does not provide a reconnect-safe guarded active turn snapshot, so delegated task stop is unavailable. A fresh GET reconciles status after reconnect; truncated indicates the bounded parent transcript or response limit was reached, while evidence_truncated applies to an individual child thread.
+         * @description Morde reconstructs direct delegations from the owner-mapped parent transcript, then links a collaborator only when its public Bot task snapshot matches the parent Bot, thread, and handoff id. State comes from OpenMausBot's handoff status. Result text is labeled as a Bot report and is never verification; evidence contains metadata from actual child-thread tool receipts. Stopping requires an independent live coordinator snapshot, matching Bot ownership, and task control scope. A fresh GET reconciles status after reconnect; truncated indicates the bounded parent transcript or response limit was reached, while evidence_truncated applies to an individual child thread.
          */
         get: operations["listOpenMausBotDelegatedTasks"];
         put?: never;
@@ -330,6 +350,130 @@ export interface paths {
          * @description Sets an explicit desired state for a routine belonging to the mapped runtime Bot. The expected_updated_at value is the Unix millisecond revision from the routine summary. If the routine already has the requested state, the current state is returned for safe retry; otherwise a revision mismatch returns conflict. Only personal Bot routines can be changed.
          */
         patch: operations["setOpenMausBotRoutineEnabled"];
+        trace?: never;
+    };
+    "/api/bots/{id}/conversation-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Read conversation marks and suggested collaborators for one owned Bot */
+        get: operations["listOpenMausBotConversationPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/conversations/{conversation_id}/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                conversation_id: components["schemas"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save a mark or preferred collaborators without granting access or starting work */
+        patch: operations["patchOpenMausBotConversationPreferences"];
+        trace?: never;
+    };
+    "/api/bots/{id}/conversations/{conversation_id}/forks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                conversation_id: components["schemas"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork from the latest completed text on the active upstream path
+         * @description Replays never repeat an upstream fork. If the upstream result cannot be verified the request remains unresolved.
+         */
+        post: operations["forkOpenMausBotConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/conversations/{conversation_id}/workspace-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                conversation_id: components["schemas"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List approved workspace files or preview one exact UTF-8 file (up to 40960 bytes)
+         * @description Read-only. Omit file for a page of regular files on the currently applied snapshot. Supply a returned file reference to preview. No local file upload or implicit grants.
+         */
+        post: operations["readOpenMausBotWorkspaceFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/private-skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Pause an owned private skill or resume a previously reviewed and unchanged skill */
+        patch: operations["setOpenMausBotPrivateSkill"];
+        trace?: never;
+    };
+    "/api/bots/{id}/memory-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Enable or disable memory for future turns of an owned Bot without deleting notes */
+        patch: operations["setOpenMausBotMemoryMode"];
         trace?: never;
     };
     "/api/bots/{id}/model": {
@@ -737,6 +881,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/model/v1/openmausbot/coordination-capability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind a live delegation or wake to a consented root message
+         * @description Internal managed runtime only. Root receives approved peers only. A child or wake receives an independent, expiring bearer for chat completions. Requires a direct local request without session cookies or proxy headers.
+         */
+        post: operations["authorizeOpenMausBotCoordination"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/model/v1/openmausbot/routine-capability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Authorize a running personal Bot schedule
+         * @description Internal managed runtime only. A direct loopback connection with the current owner's bridge header and no cookies or proxy headers is required. The active personal Bot mapping, approved account and pending run are verified. A bearer is usable only for chat completions during this run. Its digest and the runtime execution generation must match the active thread before and after each inference.
+         */
+        post: operations["authorizeOpenMausBotRoutine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/model/v1/chat/completions": {
         parameters: {
             query?: never;
@@ -748,7 +932,7 @@ export interface paths {
         put?: never;
         /**
          * Run one model inference
-         * @description Requires a user Session or installation-bound Client for direct requests, or a short-lived process-local Morde turn capability for a Morde-authorized personal Bot turn. The capability is accepted only on this endpoint, binds the owner, Bot, conversation and message, has only the chat.completions scope, and is invalidated on stop, expiry or Portal process restart. Project Bot turns are not supported. All calls use the owner's model connection and account budget. Shared platform models require a configured account model budget; caller-owned personal models do not consume it. This endpoint returns tool calls without executing them. It supports text, inline base64 images, function tools, temperature and text streaming; unsupported options such as stop sequences, remote image URLs and forced tool choice are rejected. A repeated call is not dispatched again; if its result was not saved by the caller, reconcile instead of retrying with a new key. No complete request or response is retained by the model ledger.
+         * @description Requires a user Session or installation-bound Client for direct requests, or a short-lived process-local Morde turn capability for a Morde-authorized personal Bot turn. The capability is accepted only on this endpoint, binds the owner, Bot, conversation and message, has only the chat.completions scope, and is invalidated on stop, expiry or Portal process restart. Managed personal routines use a separate 30-minute bearer. Its persisted digest and execution generation must match the active run, and expiry, revocation or run completion invalidates it. Child and wake executions use their own ledger binding and bearer, with live checks against the consenting root and selected Bot. Project Bot turns are not supported. All calls use the owner's model connection and account budget. Shared platform models require a configured account model budget; caller-owned personal models do not consume it. This endpoint returns tool calls without executing them. It supports text, inline base64 images, function tools, temperature and text streaming; unsupported options such as stop sequences, remote image URLs and forced tool choice are rejected. A repeated call is not dispatched again; if its result was not saved by the caller, reconcile instead of retrying with a new key. No complete request or response is retained by the model ledger.
          */
         post: operations["createPlatformChatCompletion"];
         delete?: never;
@@ -10431,6 +10615,7 @@ export interface components {
         };
         /** @description OpenMausBot's thread-scoped message object, projected with Morde client_message_id and delivery_state when it matches a durable Morde send receipt. */
         OpenMausBotMessage: {
+            workspace_file?: components["schemas"]["OpenMausBotWorkspaceFileReference"];
             id: string;
             role: string;
             kind: string;
@@ -10493,13 +10678,11 @@ export interface components {
             result_verified: false;
             evidence: components["schemas"]["OpenMausBotDelegatedTaskEvidence"][];
             evidence_truncated: boolean;
-            /**
-             * @description False because OpenMausBot 0.1.198 has no reconnect-safe active turn snapshot for delegated tasks.
-             * @enum {boolean}
-             */
-            can_stop: false;
+            can_stop: boolean;
+            /** @description Opaque concurrency guard. Does not authorize a stop. */
+            stop_guard?: string;
             /** @enum {string} */
-            stop_unavailable_reason: "no_guarded_active_turn_snapshot";
+            stop_unavailable_reason: "no_guarded_active_turn_snapshot" | "";
         };
         OpenMausBotDelegatedTaskPage: {
             main_bot_id: string;
@@ -10717,6 +10900,8 @@ export interface components {
             next_run_at: number | null;
         };
         OpenMausBotSettingsSkill: {
+            /** @description Only present when private skill can be paused or resumed. */
+            revision?: string;
             name: string;
             enabled: boolean;
         };
@@ -10725,6 +10910,37 @@ export interface components {
             instanceId: "morde";
             model: string;
         };
+        /** @enum {string} */
+        OpenMausBotConversationMark: "none" | "pinned" | "archived";
+        /** @description Preferred collaborators on this owner's Bot. No access grants or automatic delegation. */
+        OpenMausBotConversationParticipants: string[];
+        PatchOpenMausBotConversationPreferencesRequest: {
+            mark?: components["schemas"]["OpenMausBotConversationMark"];
+            participant_bot_ids?: components["schemas"]["OpenMausBotConversationParticipants"];
+        };
+        OpenMausBotConversationPreference: {
+            conversation_id: components["schemas"]["ConversationId"];
+            mark: components["schemas"]["OpenMausBotConversationMark"];
+            participant_bot_ids: components["schemas"]["OpenMausBotConversationParticipants"];
+        };
+        /** @description Exact file selected from an authorized workspace. Only this reference travels with the message. The Bot reads using its authorized file tool. */
+        OpenMausBotWorkspaceFileReference: {
+            host_id: string;
+            workspace_id: string;
+            /** Format: int64 */
+            revision: number;
+            path: string;
+            /** Format: int64 */
+            size_bytes: number;
+            sha256: string;
+        };
+        OpenMausBotWorkspaceFilePage: {
+            items: components["schemas"]["OpenMausBotWorkspaceFileReference"][];
+            /** Format: int64 */
+            revision: number;
+            next_after?: string;
+            preview?: string;
+        };
         OpenMausBotSettingsSummary: {
             bot_id: string;
             display_name: string;
@@ -10732,6 +10948,8 @@ export interface components {
             skills: components["schemas"]["OpenMausBotSettingsSkill"][];
             /** @description Indicates whether the upstream supplied a reliable private-origin skills marker. */
             skills_complete: boolean;
+            /** @description Present when the managed runtime supports memory changes. */
+            memory_enabled?: boolean;
             /** @description Byte count from memory/capacity index metadata; no existence flag or timestamp is exposed. */
             memory_index_bytes: number;
             /** @description Always empty until a safe built-in tool contract is available. */
@@ -10741,6 +10959,8 @@ export interface components {
             tools_blocked_by: ("T09" | "T10")[];
         };
         OpenMausBotSendMessageRequest: {
+            delegated_bot_ids?: string[];
+            workspace_file?: components["schemas"]["OpenMausBotWorkspaceFileReference"];
             client_message_id: string;
             text: string;
         };
@@ -15035,6 +15255,43 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    stopOpenMausBotDelegation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                conversation_id: components["schemas"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    delegation_id: string;
+                    collaborator_bot_id: string;
+                    stop_guard: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Interrupt acknowledged. Refresh the task to check the final outcome. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Target is stale or no longer active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listOpenMausBotDelegatedTasks: {
         parameters: {
             query?: never;
@@ -15191,6 +15448,255 @@ export interface operations {
             409: components["responses"]["Conflict"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
+        };
+    };
+    listOpenMausBotConversationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preferences for active conversations in the owner's conversation list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OpenMausBotConversationPreference"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    patchOpenMausBotConversationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                conversation_id: components["schemas"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOpenMausBotConversationPreferencesRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved preferences */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenMausBotConversationPreference"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    forkOpenMausBotConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reuse only for an exact retry of the same operation and normalized request. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                conversation_id: components["schemas"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Previously created conversation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenMausBotConversation"];
+                };
+            };
+            /** @description New conversation */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenMausBotConversation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    readOpenMausBotWorkspaceFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                conversation_id: components["schemas"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    host_id: string;
+                    workspace_id: string;
+                    after?: string;
+                    /** Format: int64 */
+                    revision?: number;
+                    file?: components["schemas"]["OpenMausBotWorkspaceFileReference"];
+                };
+            };
+        };
+        responses: {
+            /** @description Current snapshot page or verified text preview */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenMausBotWorkspaceFilePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setOpenMausBotPrivateSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    revision: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Confirmed by independent readback */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unreviewed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setOpenMausBotMemoryMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Verified by reading the Bot configuration back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bot not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Busy Bot or conflicting readback */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Runtime unavailable or result uncertain */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     setOpenMausBotModel: {
@@ -15818,6 +16324,73 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    authorizeOpenMausBotCoordination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ownerId: string;
+                    executionId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Never cached. Only for the requesting runtime execution. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        capability?: string;
+                        botIds?: string[];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    authorizeOpenMausBotRoutine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ownerId: string;
+                    botId: string;
+                    routineId: string;
+                    runId: string;
+                    threadId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Short-lived bearer for this execution only. Do not cache. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        capability: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            413: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

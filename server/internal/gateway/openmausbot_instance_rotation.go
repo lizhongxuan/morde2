@@ -45,33 +45,30 @@ func openMausBotOwnerMarker(dir string) (string, error) {
 	return string(value), err
 }
 
-// Called with the startup lock held and both listeners down. The pending file
-// is a journal, never a credential used for a connection. Install both synced
-// markers before atomically committing instance.json. After a crash only
-// markers derived from the current or journaled state are valid.
-func (m *OpenMausBotManager) rotateColdCapability(key string, current openMausBotInstanceState) (openMausBotInstanceState, error) {
-	var empty openMausBotInstanceState
+// Under the owner lock only a committed or journaled marker may be
+// recovered. A running process must already own both directories.
+func (m *OpenMausBotManager) rotationMarkers(key string, current openMausBotInstanceState, running bool) (map[string]string, error) {
 	if err := m.verifyInstance(key, current); err != nil {
-		return empty, err
+		return nil, err
 	}
 	root := filepath.Join(m.dataRoot, key)
 	journal := filepath.Join(root, "instance.next")
 	next, pending, err := readOpenMausBotState(journal)
 	if err != nil {
-		return empty, errors.New("invalid OpenMausBot rotation journal")
+		return nil, errors.New("invalid OpenMausBot rotation journal")
 	}
 	if pending && (next.Port != current.Port || next.WebhookPort != current.WebhookPort || next.Capability == current.Capability) {
-		return empty, errors.New("OpenMausBot rotation journal does not match the instance")
+		return nil, errors.New("OpenMausBot rotation journal does not match the instance")
 	}
 	markers := make(map[string]string)
 	for _, role := range []string{"data", "home"} {
 		dir := filepath.Join(root, role)
 		marker, err := openMausBotOwnerMarker(dir)
 		if err != nil {
-			return empty, err
+			return nil, err
 		}
-		if marker != "" && marker != openMausBotOwnerDigest(dir, current) && (!pending || marker != openMausBotOwnerDigest(dir, next)) {
-			return empty, errors.New("OpenMausBot directory belongs to another instance")
+		if (running || marker != "") && marker != openMausBotOwnerDigest(dir, current) && (!pending || marker != openMausBotOwnerDigest(dir, next)) {
+			return nil, errors.New("OpenMausBot directory belongs to another instance")
 		}
 		markers[dir] = marker
 	}
@@ -81,19 +78,36 @@ func (m *OpenMausBotManager) rotateColdCapability(key string, current openMausBo
 		for dir, marker := range markers {
 			if marker == openMausBotOwnerDigest(dir, next) {
 				if err := installOpenMausBotFile(filepath.Join(dir, openMausBotOwnerFile), []byte(openMausBotOwnerDigest(dir, current)), true); err != nil {
-					return empty, err
+					return nil, err
 				}
 			}
 		}
 		if err := os.Remove(journal); err != nil {
-			return empty, err
+			return nil, err
 		}
 	}
+	return markers, nil
+}
+
+func (m *OpenMausBotManager) rotateColdCapability(key string, current openMausBotInstanceState) (openMausBotInstanceState, error) {
+	markers, err := m.rotationMarkers(key, current, false)
+	if err != nil {
+		return openMausBotInstanceState{}, err
+	}
+	return m.commitBridgeRotation(key, current, markers)
+}
+
+// Both cold and live rotations commit under the startup lock. The journal
+// must never authenticate a connection before both markers have been synced.
+func (m *OpenMausBotManager) commitBridgeRotation(key string, current openMausBotInstanceState, markers map[string]string) (openMausBotInstanceState, error) {
+	var empty openMausBotInstanceState
+	root := filepath.Join(m.dataRoot, key)
+	journal := filepath.Join(root, "instance.next")
 	token := make([]byte, 32)
 	if _, err := rand.Read(token); err != nil {
 		return empty, err
 	}
-	next = current
+	next := current
 	next.Capability = base64.RawURLEncoding.EncodeToString(token)
 	if err := writeOpenMausBotState(journal, next); err != nil {
 		return empty, err

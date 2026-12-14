@@ -1,6 +1,7 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
 import { MordeResourceCapabilityBindings } from "./morde-resource-capability.ts";
+import { coordinationCapability, coordinationTool, type MordeCoordinationExecution, type MordeCoordinationRoot } from "./morde-coordination.ts";
 import { createMordeResourceToolProvider } from "./morde-resource-tool-provider.ts";
 import { startFailureText } from "./start-failure-text.ts";
 import { reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftBlockRoutes } from "./draft-block.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
@@ -99,6 +100,7 @@ import { chosenPlace, pickComputer } from "./computer-selection.ts";
 import { isMordeManagedRuntime, MORDE_NATIVE_RESOURCE_TOOLS_BLOCKED, mordeManagedNativeResourceRoute, mordeManagedToolScope, skillBurgerToolsEnabled } from "./morde-managed.ts";
 import { isMordeRoutineModelCapability, validMordeModelCapability } from "./morde-model-capability.ts";
 import { requestRoutineModelCapability, RoutineModelCapabilityUnavailableError } from "./routine-model-capability.ts";
+import { createMordeBridgeRotation } from "./morde-bridge-rotation.ts";
 import { MORDE_MODEL_INSTANCE_ID, mordeCapabilityIDsFromEnvironment, mordeModelConnectionIDsFromEnvironment, parseMordeCapabilityIDs, parseMordeModelConnectionIDs } from "./morde-model-catalog.ts";
 import * as boat from "./boat.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
 import { cloudComputerRpc } from "./cloud-computer-tools.ts"; import { createBoatRecovery } from "./boat-recovery.ts"; import { CLOUD_COMPUTER_PERSON_LINES, CLOUD_COMPUTER_REPLACING, CLOUD_COMPUTER_RESTARTING, CLOUD_COMPUTER_RESTORING, CLOUD_COMPUTER_WAKING, RUN_COMPUTER_LINES } from "../shared/cloud-computer-recovery.ts"; import { boatReadiness } from "./boat-ready.ts"; import { createRunComputerGate } from "./host/cloud-computer-run-gate.ts"; import { cloudComputerDisk } from "./cloud-computer-disk.ts"; import { runComputerMemory } from "./host/cloud-computer-run-memory.ts";
@@ -1912,11 +1914,33 @@ const directTurnDispatchClaims = createDispatchClaims<DirectTurnDispatchClaim>()
 const directTurnGenerationByThread = new Map<string, string>();
 // Latest direct request per thread, kept past Stop until completion or failure cleanup; unknown continuations deliberately lose proof.
 const directRequestOwners = new Map<string, {
+  routineModelDigest?: string;
+  coordinationRoot?: MordeCoordinationRoot;
+  coordinationExecution?: MordeCoordinationExecution;
   generation: string; messageId?: string; sendId?: string; generations: Set<string>; turnId: string | null; stopped?: boolean;
   automation?: RoutineRunTrigger; automationRunId?: string;
   origin?: WorkOrigin; personLine?: true; kind?: TurnKind;
   gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
 }>();
+
+function liveCoordinationExecution(executionId: string): MordeCoordinationExecution | undefined {
+  for (const owner of directRequestOwners.values()) {
+    const e = owner.coordinationExecution;
+    if (!e || e.executionId !== executionId) continue;
+    const root = coordinator.node(e.rootId), node = coordinator.node(e.nodeId);
+    const sender = directRequestOwners.get(e.rootThreadId);
+    if (!root || !node || root.parentId || root.groupId || root.rootId !== root.id || root.botId !== e.rootBotId ||
+        root.threadId !== e.rootThreadId || root.origin?.kind !== "user" || ENDED.has(root.status) || root.restart ||
+        node.groupId || node.restart || ENDED.has(node.status) || (e.kind !== "root" && node.status !== "running") || node.rootId !== root.id || node.threadId !== e.threadId ||
+        node.botId !== e.botId || (e.kind === "child" ? node.parentId !== root.id : node.id !== root.id) ||
+        !sender || sender.stopped || sender.messageId !== e.rootMessageId || sender.sendId !== e.sendId ||
+        sender.coordinationRoot?.rootDigest !== e.rootDigest || !sender.generations.has(root.id) ||
+        owner.stopped || owner !== directRequestOwners.get(e.threadId) || owner.generation !== executionId || directTurnGenerationByThread.get(e.threadId) !== executionId ||
+        !threadBusy(e.botId, e.threadId) ||
+        !store.activePath(root.threadId).some(m => m.role === "user" && m.id === e.rootMessageId && m.sendId === e.sendId)) return;
+    return e;
+  }
+}
 
 const gmailDrafts = createGmailDrafts({ node: (id) => coordinator.node(id), ended: (status) => ENDED.has(status as HandoffView["status"]), owner: (threadId) => directRequestOwners.get(threadId) });
 type DirectTurnOutcome = HostTurnResult;
@@ -2910,7 +2934,7 @@ const wireBot = (bot: BotRecord, onlyThreadId?: string): WireBot => {
     ? { ...rest, approvalMode: "ask" as const, autoApprove: false }
     : { ...rest, approvalMode: approvalModeFor(rest) };
   const awaiting = threadsAwaitingTeammates(), main = botMainThread(bot.id);
-  return { ...visible, waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
+  return { ...visible, ...(isMordeManagedRuntime() ? { memoryEnabled: visible.memoryEnabled !== false } : {}), waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
     mainThreadId: main,
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle((onlyThreadId === undefined ? tasks : tasks.filter((task) => task.threadId === onlyThreadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
 };
@@ -7088,7 +7112,7 @@ function drainQueuedSendsNow() {
   );
 }
 
-async function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: { context?: string; fromApp?: Message["fromApp"]; pointed?: Message["pointed"] }, mentions?: string[], mordeModelCapability?: string, mordeResourceCapability?: string) {
+async function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: { context?: string; fromApp?: Message["fromApp"]; pointed?: Message["pointed"] }, mentions?: string[], mordeModelCapability?: string, mordeResourceCapability?: string, mordeDelegationRequested?: boolean) {
   const decision = admit("direct", {}, {
     atCapacity: botAtThreadCapacity(botId, threadId),
     threadBusy: threadBusy(botId, threadId),
@@ -7111,7 +7135,7 @@ async function startOrQueueDirectMessage(botId: string, threadId: string, text: 
     });
     return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, reason: decision.reason, why: waitWords.queued(threadId, decision.reason) };
   }
-  const message = await startTurn(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, allowRoomTurnElsewhere: true, ...(mordeModelCapability ? { mordeModelCapability } : {}), ...(mordeResourceCapability ? { mordeResourceCapability } : {}) });
+  const message = await startTurn(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, allowRoomTurnElsewhere: true, ...(mordeModelCapability ? { mordeModelCapability } : {}), ...(mordeResourceCapability ? { mordeResourceCapability } : {}), mordeDelegationRequested });
   return { ok: true as const, threadId, message };
 }
 
@@ -7148,7 +7172,7 @@ async function acceptDirectSend(
   input: DirectSendInput,
   guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>,
 ): Promise<DirectSendReceipt> {
-  const { botId, threadId, text, sendId, replyTo, sender, trigger, via, callId, dataContext, personPresent, app, followUp, mentions, admin, mordeModelCapability, mordeResourceCapability } = input;
+  const { botId, threadId, text, sendId, replyTo, sender, trigger, via, callId, dataContext, personPresent, app, followUp, mentions, admin, mordeModelCapability, mordeResourceCapability, mordeDelegationRequested } = input;
   const refused = directSendRefusal(botId, threadId);
   if (refused) throw refused;
   return sendSequencer.run(
@@ -7259,7 +7283,7 @@ async function acceptDirectSend(
           return { ok: true as const, steered: true as const, threadId, message };
         }
         if (!current.busy) {
-          return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, mordeModelCapability, mordeResourceCapability);
+          return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, mordeModelCapability, mordeResourceCapability, mordeDelegationRequested);
         }
         const queued = queueSteeredMessage(current.id, threadId, text, {
           replyToId: replyTo?.id,
@@ -7276,7 +7300,7 @@ async function acceptDirectSend(
         if (chose === "restart") await restartForPerson(botId, threadId, trigger);
         return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, ...(busyAdmission.action === "queue" && busyAdmission.blockedBy === "images" ? { blockedBy: "images" as const } : {}) };
       }
-      return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, mordeModelCapability, mordeResourceCapability);
+      return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, mordeModelCapability, mordeResourceCapability, mordeDelegationRequested);
     },
   );
 }
@@ -7478,6 +7502,7 @@ async function beginTurn(
     dataContext?: DataContext; mentions?: string[];
     app?: { context?: string; fromApp?: Message["fromApp"]; pointed?: Message["pointed"] };
     mordeModelCapability?: string;
+    mordeDelegationRequested?: boolean;
     mordeResourceCapability?: string;
     onDispatchError?: (message: string) => void;
     compactOnly?: boolean;
@@ -7586,7 +7611,8 @@ async function beginTurn(
   const automated = commsDepth > 0 || opts?.automationSource !== undefined
     || Boolean(opts?.unattended || opts?.cardContinuation || opts?.peerAsk || opts?.coordination || opts?.compactOnly || opts?.computerSelectionContinuation);
   let { model, effort, variant, quickModel } = checkedDirectRoute(turnSelection !== bot.modelSelection ? { ...bot, modelSelection: turnSelection } : bot, task, store.activePath(threadId), resolvedImages, instance, automated || turnSelection !== bot.modelSelection, quickFallback.refused(instance.instanceId));
-  if (isMordeRoutineModelCapability(opts?.mordeModelCapability)) quickModel = undefined;
+  const managedCoordination = isMordeManagedRuntime() && Boolean(opts?.mordeDelegationRequested || opts?.coordination);
+  if (managedCoordination || isMordeRoutineModelCapability(opts?.mordeModelCapability)) quickModel = undefined;
 
   let userMessage = opts?.userMessage;
   if (opts?.editedMessageId) {
@@ -7663,7 +7689,16 @@ async function beginTurn(
   const requestSendId = requestMessageId === userMessage.id && typeof userMessage.sendId === "string"
     ? userMessage.sendId
     : previousRequest && previousRequest.messageId === requestMessageId ? previousRequest.sendId : undefined;
-  directRequestOwners.set(threadId, { generation: dispatchClaimId, messageId: requestMessageId, ...(requestSendId ? { sendId: requestSendId } : {}),
+  const coordinationRoot = isMordeManagedRuntime() && opts?.mordeDelegationRequested && !continuation && !opts.coordination &&
+      requestOrigin.kind === "user" && requestSendId && requestMessageId && opts.mordeModelCapability?.startsWith("morde-model-cap-v1.")
+    ? { rootId: dispatchClaimId, rootDigest: createHash("sha256").update(opts.mordeModelCapability).digest("hex"),
+        rootBotId: bot.id, rootThreadId: threadId, rootMessageId: requestMessageId, sendId: requestSendId }
+    : opts?.coordination?.resumed && previousRequest?.coordinationRoot?.rootId === opts.coordination.id &&
+        !previousRequest.stopped && previousRequest.messageId === requestMessageId ? previousRequest.coordinationRoot : undefined;
+  directRequestOwners.set(threadId, { generation: dispatchClaimId, coordinationRoot,
+    ...(isMordeRoutineModelCapability(opts?.mordeModelCapability)
+      ? { routineModelDigest: createHash("sha256").update(opts.mordeModelCapability).digest("hex") } : {}),
+    messageId: requestMessageId, ...(requestSendId ? { sendId: requestSendId } : {}),
     gmailDrafts: opts?.coordination ? gmailDrafts.forNode(opts.coordination.id) :
       continuation && previousRequest && !previousRequest.stopped && (!requestMessageId || previousRequest.messageId === requestMessageId)
         ? previousRequest.gmailDrafts ?? new Set<string>() : new Set<string>(),
@@ -8340,8 +8375,8 @@ async function beginTurn(
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
       const resourceCapability = resourceCapabilityByGeneration.forGeneration(dispatchClaimId);
-      const modelCapability = opts?.mordeModelCapability;
-      const mordeResourceTools = resourceCapability && validMordeModelCapability(modelCapability) && isMordeManagedRuntime()
+      let modelCapability = opts?.mordeModelCapability;
+      let mordeResourceTools = resourceCapability && validMordeModelCapability(modelCapability) && isMordeManagedRuntime()
         ? await createMordeResourceToolProvider({
           gatewayURL: process.env.OMB_MORDE_MODEL_GATEWAY_URL ?? "",
           capability: resourceCapability,
@@ -8352,6 +8387,45 @@ async function beginTurn(
         : undefined;
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
+      }
+      if (managedCoordination) {
+        const owner = directRequestOwners.get(threadId);
+        const node = coordinator.node(opts?.coordination?.id ?? dispatchClaimId);
+        const root = node && coordinator.node(node.rootId);
+        const source = root && directRequestOwners.get(root.threadId)?.coordinationRoot;
+        const bridge = () => mordeBridgeRotation?.current() ?? process.env.OMB_MORDE_BRIDGE_TOKEN;
+        if (!owner || !node || !source || !root || (node.parentId && opts?.coordination?.resumed) ||
+            (opts?.coordination && !node.parentId && !opts.coordination.resumed)) throw new Error("Delegation source unavailable.");
+        const e: MordeCoordinationExecution = { ...source, nodeId: node.id, botId: bot.id, threadId, executionId: dispatchClaimId,
+          kind: !opts?.coordination ? "root" : node.parentId ? "child" : "wake" };
+        owner.coordinationExecution = e;
+        const current = () => liveCoordinationExecution(dispatchClaimId) === e;
+        if (!current()) throw new Error("Delegation execution unavailable.");
+        if (e.kind === "root") {
+          const message = userMessage.text;
+          if (!message?.trim()) throw new Error("Delegation requires a user message.");
+          e.messageDigest = createHash("sha256").update(message).digest("hex");
+          mordeResourceTools = coordinationTool({ executionId: dispatchClaimId, current, bridge,
+            dispatch: async (botIds, signal) => {
+              const token = mintInternalCapability({ botId: bot.id, threadId, generation: dispatchClaimId,
+                kind: "agents", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }, { perTurn: true });
+              try {
+                const response = await fetch(`http://127.0.0.1:${PORT}/api/internal/coordinate-bots`, {
+                  method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+                  headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "X-Morde-OpenMausBot-Capability": bridge() ?? "" },
+                  body: JSON.stringify({ botIds, message, thread: "new", reply: "resume" }),
+                });
+                const result = await response.json() as { receipts?: unknown };
+                return response.ok && Array.isArray(result.receipts) && result.receipts.length > 0;
+              } finally { internalCapabilities.delete(token); }
+            },
+          });
+        } else {
+          if (modelCapability || resourceCapability) throw new Error("Delegation cannot inherit capabilities.");
+          modelCapability = await coordinationCapability(dispatchClaimId, bridge());
+          if (!current() || !directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("Delegation stopped.");
+          e.tokenDigest = createHash("sha256").update(modelCapability).digest("hex");
+        }
       }
       runningTurnEngines.set(threadId, instance);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
@@ -8371,7 +8445,7 @@ async function beginTurn(
         text: withTurnClock(clock, withRecalled(recalled, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.turnText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text + devsReports.note(threadId, Boolean(integrations.agents)) + (CLOUD_HOME ? idleReclaimNote(DATA_DIR, threadId) : "") + settingNudges.note(threadId, { tools: Boolean(integrations.agents) && personLine && !opts?.unattended, owner: phones.turnOwner({ botId: bot.id, threadId, generation: dispatchClaimId }) !== null && !cloudGuestDriven(threadId), model: `${instanceId}/${model}` }))),
         ...(recalled ? { recalled } : {}),
         images: dispatchContext.images, videos: dispatchContext.videos,
-        ...(opts?.mordeModelCapability ? { mordeModelCapability: opts.mordeModelCapability } : {}),
+        ...(modelCapability ? { mordeModelCapability: modelCapability } : {}),
         ...(mordeResourceTools ? { mordeResourceTools } : {}),
         approvalMode: approvalModeForTurn(bot, commsDepth > 0, threadId),
         approvalModeNow: () => liveApprovalMode(bot, threadId, commsDepth > 0),
@@ -8441,7 +8515,7 @@ async function beginTurn(
       let e = cause; perf.noteNotStarted(threadId, cause instanceof TurnNotStartedError ? cause.turnId : null, cause instanceof TurnUsageLimitRefusedError ? { limit: cause.scope, engine: registry.get(instanceId)?.driverKind ?? null, resetsAt: cause.resetsAt } : cause instanceof TurnAuthenticationRefusedError ? { signedOut: true } : {});
       // Only the driver can prove a task was never submitted; an error string is not that proof.
       const claimed = e instanceof TurnNotStartedError && directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId);
-      const mayRecover = claimed && !isMordeRoutineModelCapability(opts?.mordeModelCapability) && !outOfProcesses((e as Error).message); // a routine capability cannot move to a backup model
+      const mayRecover = claimed && !managedCoordination && !isMordeRoutineModelCapability(opts?.mordeModelCapability) && !outOfProcesses((e as Error).message);
       if (e instanceof TurnNotStartedError) {
         retireProviderTurn(e.turnId);
         if (runsOnOwnSubscription(instanceId)) { /* one person's own subscription: never a hold for everyone */ } else if (e instanceof TurnUsageLimitRefusedError && !e.known) { if (e.scope === "engine") limitClock.noteLimit(instanceId, e.resetsAt); else limitTakeover.holdModel({ instanceId, model }, e.scope, e.resetsAt); } else if (e instanceof TurnAuthenticationRefusedError && !e.known) limitTakeover.noteSignedOut(instanceId);
@@ -8719,6 +8793,7 @@ const limitFailovers = new LimitFailovers({ file: join(DATA_DIR, "limit-failover
     return Boolean(checked?.ok && store.switchTaskModel(botId, threadId, checked.selection, false, false, { ...hostedModels?.resetTask(to, checked.selection), rewound: true }));
   } });
 let rememberEventReport: ((run: RoutineRun, threadId: string) => void) | undefined;
+const authorizingRoutineRuns = new Set<string>();
 const automationDestinations = createAutomationDestinations({ store, mainThread: botMainThread, runs: () => routines?.listRuns() ?? [],
   cloud: CLOUD_HOME ? { owner: CLOUD_OWNER_KEY!, personal: !CLOUD_TEAM, opener: (id, routine) => (routine && teamRoutines.opener(routine)) || routineOpener(id), reportFromOthers: cloudReportFromOthers, opened: (threadId, person) => threadStarters.set(threadId, person), outside: (threadId) => outsideLineage.mark(threadId) } : null });
 const routineModelChecks: RoutineModelChecks = { check: (raw) => checkedModelSelection(raw), bot: (botId) => store.bot(botId), engineSwitchNeedsAsk };
@@ -8775,7 +8850,16 @@ routines = new RoutineManager({
       if (!run || run.botId !== botId || run.threadId !== threadId || run.target !== "bot") {
         throw new RoutineModelCapabilityUnavailableError();
       }
-      mordeModelCapability = await requestRoutineModelCapability({ botId, routineId: run.routineId, runId, threadId });
+      authorizingRoutineRuns.add(runId);
+      try {
+        mordeModelCapability = await requestRoutineModelCapability({ botId, routineId: run.routineId, runId, threadId });
+      } finally {
+        authorizingRoutineRuns.delete(runId);
+      }
+      const current = routines?.runById(runId);
+      if (current?.status !== "running" || current.threadId !== threadId || current.botId !== botId) {
+        throw new RoutineModelCapabilityUnavailableError();
+      }
     }
     starterRoutineWake?.running(botId, routines?.runForThread(threadId)?.routineName ?? "");
     await startTurn(botId, prompt, {
@@ -12521,6 +12605,7 @@ function managedRoutineRunSummary(run: RoutineRun) {
   };
 }
 
+const mordeBridgeRotation = createMordeBridgeRotation(process.env);
 const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   markRequestArrival(); if (CLOUD_TEAM) holdBodyDeadline(req, res);
   let url: URL;
@@ -12531,10 +12616,37 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   }
   const path = url.pathname;
   const method = req.method ?? "GET";
-  const mordeBridgeToken = process.env.OMB_MORDE_BRIDGE_TOKEN;
+  const mordeBridgeToken = mordeBridgeRotation?.current() ?? process.env.OMB_MORDE_BRIDGE_TOKEN;
   if (mordeBridgeToken !== undefined && (path === "/api" || path.startsWith("/api/")) &&
     !hasValidMordeBridgeCapability(req, mordeBridgeToken)) {
     return json(res, 403, { error: "A valid local Morde bridge capability is required" });
+  }
+  if (method === "GET" && path === "/api/events") mordeBridgeRotation?.track(res);
+  const coordinationExecution = path.match(/^\/api\/morde\/coordination-executions\/([\w-]{8,128})$/);
+  if (coordinationExecution) {
+    if (!isMordeManagedRuntime() || !mordeBridgeToken) return json(res, 403, { error: "managed runtime required" });
+    if (method !== "GET" || url.search) return json(res, 405, { error: "method not allowed" });
+    res.setHeader("cache-control", "no-store");
+    const active = liveCoordinationExecution(coordinationExecution[1]);
+    return active ? json(res, 200, active) : json(res, 404, { error: "inactive execution" });
+  }
+  const routineExecution = path.match(/^\/api\/morde\/routine-executions\/([\w-]{1,128})$/);
+  if (routineExecution) {
+    if (!isMordeManagedRuntime() || !mordeBridgeToken) return json(res, 403, { error: "managed runtime required" });
+    if (method !== "GET" || url.search) return json(res, 405, { error: "method not allowed" });
+    res.setHeader("cache-control", "no-store");
+    const run = routines?.runById(routineExecution[1]);
+    if (run?.target !== "bot" || run.status !== "running" || !run.threadId || !store.taskByThread(run.botId, run.threadId)) {
+      return json(res, 404, { error: "routine is not running" });
+    }
+    const scope = { botId: run.botId, routineId: run.routineId, runId: run.id, threadId: run.threadId };
+    if (authorizingRoutineRuns.has(run.id)) return json(res, 200, { ...scope, phase: "authorizing" });
+    const owner = directRequestOwners.get(run.threadId);
+    if (!owner?.routineModelDigest || owner.stopped || owner.automationRunId !== run.id ||
+        directTurnGenerationByThread.get(run.threadId) !== owner.generation || !threadBusy(run.botId, run.threadId)) {
+      return json(res, 404, { error: "routine turn is not active" });
+    }
+    return json(res, 200, { ...scope, phase: "working", executionId: owner.generation, tokenDigest: owner.routineModelDigest });
   }
   if (path === "/api/morde/model-catalog") {
     if (!isMordeManagedRuntime() || !mordeBridgeToken || !hasValidMordeBridgeCapability(req, mordeBridgeToken)) {
@@ -12542,7 +12654,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     if (method === "GET") {
       res.setHeader("cache-control", "no-store");
-      return json(res, 200, { catalog_version: 2 });
+      return json(res, 200, { catalog_version: 2, ...(mordeBridgeRotation ? { bridge_rotation_version: 1 } : {}) });
     }
     if (method !== "PUT") return json(res, 405, { error: "method not allowed" });
     if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
@@ -14889,6 +15001,37 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         },
       });
       return json(res, 200, { message: patched });
+    }
+    m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/([\w-]+)\/active-delegation$/);
+    if (m && (method === "GET" || method === "POST")) {
+      res.setHeader("cache-control", "private, no-store");
+      if (auth.kind !== "loopback" || url.search) return json(res, 403, { error: "Local service only" });
+      const expected = method === "POST" ? z.object({ guard: z.string().regex(/^[a-f0-9]{64}$/) }).strict().safeParse(await readBody(req)) : undefined;
+      if (expected && !expected.success) return json(res, 400, { error: "Expected the active delegation guard" });
+      const [, botId, threadId] = m;
+      const owner = directRequestOwners.get(threadId);
+      const turnId = liveTurns.running(threadId);
+      const nodeId = owner && directCoordinationSettlers.get(owner.generation)?.nodeId;
+      const node = nodeId ? coordinator.node(nodeId) : undefined;
+      const parent = node?.parentId ? coordinator.node(node.parentId) : undefined;
+      if (!node || !parent || node.groupId || parent.groupId || node.botId !== botId || node.threadId !== threadId ||
+          !store.taskByThread(botId, threadId) || !owner || owner.stopped || !turnId || owner.turnId !== turnId ||
+          !threadBusy(botId, threadId) || runOwners.stopRefusal(threadId, runActor(auth))) {
+        return json(res, 409, { error: "No active delegation" });
+      }
+      const target = { botId, threadId, delegationId: node.id, parentBotId: parent.botId, parentThreadId: parent.threadId };
+      const guard = createHash("sha256").update(JSON.stringify([target, owner.generation, turnId])).digest("hex");
+      if (!expected) return json(res, 200, { ...target, guard });
+      // No await between checking the exact node generation and fencing the interrupt.
+      if (expected.data.guard !== guard) return json(res, 409, { error: "Delegation changed" });
+      owner.stopped = true;
+      const free = idleThreads.stopping(botId, threadId);
+      try {
+        handoffs.stoppedByPerson(threadId);
+        personStops.stop(threadId, turnId, directTurnDispatchClaims.has(threadId), messageSender(auth));
+        await interruptDirectThread(botId, threadId);
+      } finally { free(); }
+      return json(res, 200, { ...target, guard });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/requests\/([A-Za-z0-9_-]{16,80})(\/interrupt)?$/);
     if (m && ((method === "GET" && !m[3]) || (method === "POST" && m[3]))) {

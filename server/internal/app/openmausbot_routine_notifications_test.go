@@ -65,6 +65,10 @@ type routineNotificationRuntimeFake struct {
 	notRunning bool
 }
 
+func (*routineNotificationRuntimeFake) ResumeRegisteredRoutines(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
 func (r *routineNotificationRuntimeFake) ListOpenMausBotRoutineSnapshotIfRunning(_ context.Context, ownerID, botID string) (OpenMausBotRuntimeRoutineSnapshot, bool, error) {
 	r.ownerID, r.botID = ownerID, botID
 	return r.snapshot, !r.notRunning, r.err

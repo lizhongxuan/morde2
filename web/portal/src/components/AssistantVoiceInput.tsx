@@ -91,6 +91,7 @@ export type AssistantVoiceInputProps = {
   disabled?: boolean;
   language?: string;
   compact?: boolean;
+  requireNative?: boolean;
 };
 
 function speechRecognitionConstructor(): SpeechRecognitionConstructor | undefined {
@@ -182,11 +183,11 @@ function disposeWaveformCapture(capture: WaveformCapture | null): void {
  * Morde PC uses the macOS Speech framework's local transcriber; other browser
  * builds keep the existing Web Speech API path and its online-service disclosure.
  */
-export function AssistantVoiceInput({ onTranscript, disabled = false, language = 'zh-CN', compact = false }: AssistantVoiceInputProps) {
+export function AssistantVoiceInput({ onTranscript, disabled = false, language = 'zh-CN', compact = false, requireNative = false }: AssistantVoiceInputProps) {
   const disclosureID = useId();
   const desktopBridge = localVoiceWaveformBridge();
   const speechBridge = localSpeechRecognitionBridge(desktopBridge);
-  const desktopVoice = Boolean(desktopBridge);
+  const desktopVoice = requireNative || Boolean(desktopBridge);
   const desktopWaveformEnabled = desktopBridge?.voiceWaveformEnabled === true;
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const nativeAttemptRef = useRef<NativeSpeechAttempt | null>(null);
@@ -200,7 +201,7 @@ export function AssistantVoiceInput({ onTranscript, disabled = false, language =
   const recognitionStartedRef = useRef(false);
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [elapsed, setElapsed] = useState(0);
-  const [unavailable, setUnavailable] = useState(false);
+  const [unavailable, setUnavailable] = useState(requireNative && !speechBridge);
   const [waveformLevel, setWaveformLevel] = useState(0);
   const [waveformVisible, setWaveformVisible] = useState(false);
   const [status, setStatus] = useState('');
@@ -567,7 +568,7 @@ export function AssistantVoiceInput({ onTranscript, disabled = false, language =
       return;
     }
 
-    const Constructor = speechRecognitionConstructor();
+    const Constructor = requireNative ? undefined : speechRecognitionConstructor();
     if (!Constructor) {
       setUnavailable(true);
       setStatus('');
@@ -676,7 +677,7 @@ export function AssistantVoiceInput({ onTranscript, disabled = false, language =
         aria-label={phase === 'finalizing' ? '正在转写语音' : phase !== 'idle' ? '停止语音输入' : unavailable ? '语音输入不可用' : '开始语音输入'}
         aria-describedby={disclosureID}
         aria-pressed={phase === 'preparing' || phase === 'recording'}
-        title={compact ? undefined : phase === 'preparing' || phase === 'recording' ? '停止录音并转写。' : unavailable ? undefined : desktopVoice ? 'Morde PC 语音只在本机处理。' : '语音识别优先使用本机处理，可能回退到浏览器在线服务。'}
+        title={requireNative && unavailable ? '本机语音识别不可用，请使用文字输入。' : compact ? undefined : phase === 'preparing' || phase === 'recording' ? '停止录音并转写。' : unavailable ? undefined : desktopVoice ? 'Morde PC 语音只在本机处理。' : '语音识别优先使用本机处理，可能回退到浏览器在线服务。'}
         disabled={disabled || phase === 'finalizing'}
         onClick={toggleRecognition}
         style={compact ? undefined : { minWidth: 76, justifyContent: 'center' }}

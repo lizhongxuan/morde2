@@ -16,8 +16,9 @@ const (
 )
 
 type OpenMausBotSettingsSkill struct {
-	Name    string
-	Enabled bool
+	Revision string
+	Name     string
+	Enabled  bool
 }
 
 // OpenMausBotRuntimeSettingsSnapshot contains only upstream fields allowed in
@@ -28,6 +29,7 @@ type OpenMausBotRuntimeSettingsSnapshot struct {
 	ModelID          string
 	Skills           []OpenMausBotSettingsSkill
 	SkillsComplete   bool
+	MemoryEnabled    *bool
 	MemoryIndexBytes int64
 }
 
@@ -43,6 +45,7 @@ type OpenMausBotSettingsSummary struct {
 	ModelID          string
 	Skills           []OpenMausBotSettingsSkill
 	SkillsComplete   bool
+	MemoryEnabled    *bool
 	MemoryIndexBytes int64
 }
 
@@ -94,7 +97,7 @@ func (s *OpenMausBotService) GetSettingsSummary(ctx context.Context, principal i
 	sort.SliceStable(skills, func(i, j int) bool { return skills[i].Name < skills[j].Name })
 
 	return OpenMausBotSettingsSummary{BotID: bot.ID, DisplayName: bot.Name, ModelID: snapshot.ModelID,
-		Skills: skills, SkillsComplete: snapshot.SkillsComplete, MemoryIndexBytes: snapshot.MemoryIndexBytes}, nil
+		Skills: skills, SkillsComplete: snapshot.SkillsComplete, MemoryEnabled: snapshot.MemoryEnabled, MemoryIndexBytes: snapshot.MemoryIndexBytes}, nil
 }
 
 func validOpenMausBotSettingsModelID(value string) bool {
@@ -198,4 +201,60 @@ func (s *OpenMausBotService) SetBotModel(ctx context.Context, principal identity
 		return openMausBotUnavailable(err)
 	}
 	return nil
+}
+
+type OpenMausBotMemoryWriter interface {
+	SetOpenMausBotMemory(context.Context, string, string, bool) error
+}
+
+func (s *OpenMausBotService) SetBotMemory(ctx context.Context, principal identity.Principal, botID string, enabled bool) error {
+	if err := validateConversationPrincipal(principal, identity.ScopeTaskSubmit); err != nil {
+		return err
+	}
+	bot, err := s.activeBot(ctx, principal.UserID, botID)
+	if err != nil {
+		return err
+	}
+	writer, ok := s.runtime.(OpenMausBotMemoryWriter)
+	if !ok {
+		return domain.NewError(domain.CodeHostNotReady, "Bot memory settings are unavailable")
+	}
+	if err := writer.SetOpenMausBotMemory(ctx, principal.UserID, bot.RuntimeID, enabled); err != nil {
+		return openMausBotUnavailable(err)
+	}
+	return nil
+}
+
+type openMausBotSkillWriter interface {
+	SetOpenMausBotSkill(context.Context, string, string, OpenMausBotSettingsSkill) error
+}
+
+func (s *OpenMausBotService) SetBotSkill(ctx context.Context, principal identity.Principal, botID string, change OpenMausBotSettingsSkill) error {
+	if err := validateConversationPrincipal(principal, identity.ScopeTaskSubmit); err != nil {
+		return err
+	}
+	if !validOpenMausBotSettingsSkillName(change.Name) || !ValidOpenMausBotDigest(change.Revision) {
+		return domain.InvalidArgument("skill", "Invalid private skill selection")
+	}
+	writer, ok := s.runtime.(openMausBotSkillWriter)
+	if !ok {
+		return domain.NewError(domain.CodeHostNotReady, "Private skill changes unavailable")
+	}
+	summary, err := s.GetSettingsSummary(ctx, principal, botID)
+	if err != nil {
+		return err
+	}
+	for _, skill := range summary.Skills {
+		if skill.Name == change.Name && skill.Revision == change.Revision && skill.Enabled != change.Enabled {
+			bot, err := s.activeBot(ctx, principal.UserID, botID)
+			if err != nil {
+				return err
+			}
+			if err := writer.SetOpenMausBotSkill(ctx, principal.UserID, bot.RuntimeID, change); err != nil {
+				return openMausBotUnavailable(err)
+			}
+			return nil
+		}
+	}
+	return domain.NewError(domain.CodeConflict, "Private skill is no longer available")
 }

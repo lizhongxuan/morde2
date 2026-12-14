@@ -207,6 +207,7 @@ func TestOpenMausBotResourceToolExecutionRejectsCallerSelectedTargetsAndSensitiv
 	service, _, operations, _, token := newOpenMausBotResourceToolExecutionFixture(t, "secret")
 	name := openMausBotResourceToolName(runtimeToolFileRead, openMausBotResourceTestHostID, openMausBotResourceTestWorkspaceID)
 	for _, arguments := range []string{
+		`{"path":"docs/notes.md","project_id":"j7654321"}`,
 		`{"path":"docs/notes.md","workspace_id":"w7654321"}`,
 		`{"path":"docs/notes.md","host_id":"h7654321"}`,
 		`{"path":".env"}`,

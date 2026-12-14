@@ -115,11 +115,13 @@ type OpenMausBotConversationStore interface {
 }
 
 type OpenMausBotService struct {
-	store                OpenMausBotStore
-	conversationStore    OpenMausBotConversationStore
-	runtime              OpenMausBotRuntime
-	modelCapabilities    *OpenMausBotModelCapabilityService
-	resourceCapabilities *OpenMausBotResourceCapabilityService
+	delegationWriteEnabled bool
+	attachmentReader       *OpenMausBotResourceToolExecutionService
+	store                  OpenMausBotStore
+	conversationStore      OpenMausBotConversationStore
+	runtime                OpenMausBotRuntime
+	modelCapabilities      *OpenMausBotModelCapabilityService
+	resourceCapabilities   *OpenMausBotResourceCapabilityService
 }
 
 func NewOpenMausBotService(store OpenMausBotStore, runtime OpenMausBotRuntime) (*OpenMausBotService, error) {

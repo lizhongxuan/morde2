@@ -78,7 +78,9 @@ type ModelCall struct {
 	TerminalDelivery             *TaskTerminalDeliveryModelFence
 	Summary                      *ConversationSummaryModelFence
 	OpenMausBot                  *OpenMausBotModelCapability
+	CoordinationTurnID           string
 	OpenMausBotRoutineCapability *OpenMausBotRoutineModelCapability
+	OpenMausBotDefaultOutput     bool
 	ModelID                      string
 	CallID                       string
 	// LedgerCallID selects the durable Task model-call ledger row for an
@@ -105,6 +107,7 @@ type ModelCallReservation struct {
 	Summary                      *ConversationSummaryModelFence
 	Route                        *ConversationRouteModelFence
 	OpenMausBot                  *OpenMausBotModelCapability
+	CoordinationTurnID           string
 	OpenMausBotRoutineCapability *OpenMausBotRoutineModelCapability
 	ProjectID                    string
 	PersonalModel                bool
@@ -838,7 +841,7 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 	reservation := ModelCallReservation{
 		Source: call.Source, Principal: call.Principal, Task: call.Task, Review: call.Review,
 		TerminalDelivery: call.TerminalDelivery, Summary: call.Summary, OpenMausBot: call.OpenMausBot,
-		OpenMausBotRoutineCapability: call.OpenMausBotRoutineCapability, OwnerID: ownerID,
+		OpenMausBotRoutineCapability: call.OpenMausBotRoutineCapability, OwnerID: ownerID, CoordinationTurnID: call.CoordinationTurnID,
 		ProjectID: projectID, PersonalModel: endpoint.Personal,
 		ModelID: call.ModelID, ProviderEndpoint: endpoint.Endpoint.BaseURL, ProviderModel: endpoint.Endpoint.ModelID, ConnectionVersion: endpoint.Version,
 		BudgetCapabilityVersion: modelBudgetCapabilityVersion(endpoint),
@@ -941,6 +944,7 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 	}
 	projectCall := projectID != "" && !endpoint.Personal
 	budgetShadowPlan := s.planTaskModelBudgetShadow(ctx, call, call.Request, endpoint, projectID)
+	managedBot := call.Source == ModelCallOpenMausBot || call.Source == ModelCallOpenMausBotRoutine
 	if call.Source == ModelCallTask && !adaptiveTaskBudget {
 		// The submitted ceiling remains the idempotency intent. A mutable quota
 		// snapshot must not interfere with recovery of an already-settled call.
@@ -952,9 +956,10 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 		}
 		reserve = modelRequestInputTokenReservation(call.Request) + int64(call.Request.MaxOutputTokens)
 		reservation.ReservedTokens = reserve
-	} else if call.Source == ModelCallChat {
-		// Chat-compatible callers can omit their ceiling. Resolve it against
-		// the same verified model and request-context rules as Task generation.
+	} else if call.Source == ModelCallChat || (managedBot && call.OpenMausBotDefaultOutput) {
+		// Size an omitted Bot limit against verified capacity, context and
+		// account headroom. The raw request remains the idempotency intent,
+		// and the locked reservation below remains authoritative.
 		limit, fitErr := s.fitChatModelOutput(ctx, call.Request, reservation, endpoint)
 		if fitErr != nil {
 			return ModelResponse{}, fitErr
@@ -962,6 +967,10 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 		call.Request.MaxOutputTokens = int(limit)
 		reserve = modelRequestInputTokenReservation(call.Request) + limit
 		reservation.ReservedTokens = reserve
+	} else if managedBot {
+		if capacity := verifiedGatewayOutputCapacity(endpoint); capacity > 0 && call.Request.MaxOutputTokens > capacity {
+			return ModelResponse{}, domain.InvalidArgument("max_tokens", "requested output exceeds selected model capacity")
+		}
 	}
 	if call.BudgetPlanID == "" {
 		if err := s.reserveModelCall(ctx, call.Source, projectCall, projectID, reservation, projectUsageReservation(call.Request, reserve)); err != nil {
@@ -975,7 +984,7 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 	currentTaskTurnMessageID := request.CurrentTaskTurnMessageID
 	request.CurrentTaskTurnMessageID = ""
 	request.Endpoint = endpoint.Endpoint
-	if call.Source == ModelCallTask || call.Source == ModelCallChat {
+	if call.Source == ModelCallTask || call.Source == ModelCallChat || managedBot {
 		request.Endpoint.VerifiedMaxOutputTokens = verifiedGatewayOutputCapacity(endpoint)
 	}
 	dispatchTimeout := ModelCallTimeout
@@ -1400,7 +1409,8 @@ func validateModelCall(call ModelCall) (string, [32]byte, int64, error) {
 	if !domain.ValidModelConnectionID(call.ModelID) || !idempotencyKeyPattern.MatchString(call.CallID) || call.Request.Endpoint != (ModelEndpoint{}) {
 		return "", empty, 0, domain.InvalidArgument("model_call", "invalid model call")
 	}
-	if (call.Source == ModelCallOpenMausBot) != (call.OpenMausBot != nil) ||
+	if (call.CoordinationTurnID != "" && (call.OpenMausBot == nil || !domain.ValidServiceInstanceID(call.CoordinationTurnID))) ||
+		(call.Source == ModelCallOpenMausBot) != (call.OpenMausBot != nil) ||
 		(call.Source == ModelCallOpenMausBotRoutine) != (call.OpenMausBotRoutineCapability != nil) {
 		return "", empty, 0, domain.InvalidArgument("model_call", "invalid OpenMausBot model attribution")
 	}

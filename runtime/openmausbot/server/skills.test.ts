@@ -32,7 +32,7 @@ import {
   rejectStagedSkillWrite,
   removeSkill,
   scanSkillText,
-  setSkillEnabled,
+  setSkillEnabled, changeManagedSkill, managedPrivateSkills,
   stageSkillWrite,
   syncSkillLinks,
   undoSkillWrite,
@@ -249,6 +249,25 @@ describe("scanSkillText", () => {
 });
 
 describe("install → review → enable lifecycle", () => {
+  it("only resumes an unchanged private skill after an explicit pause", () => {
+    installSkill(bot, "fixture", [{ path: "SKILL.md", content: SKILL("local-review") }]);
+    expect(managedPrivateSkills(bot)[0]?.revision).toBeUndefined();
+    expect(changeManagedSkill(bot, "local-review", "0".repeat(64), true)).toBe(false);
+    setSkillEnabled(bot, "local-review", true);
+    const revision = managedPrivateSkills(bot)[0]!.revision!;
+    expect(changeManagedSkill(bot, "local-review", revision, false)).toBe(true);
+    expect(skillsSystemPrompt({ id: bot })).toBe("");
+    expect(changeManagedSkill(bot, "local-review", revision, true)).toBe(false);
+    const paused = managedPrivateSkills(bot)[0]!.revision!;
+    expect(changeManagedSkill(bot, "local-review", paused, true)).toBe(true);
+    // A delayed response from another window must not authorize the next pause/resume cycle.
+    expect(changeManagedSkill(bot, "local-review", revision, false)).toBe(false);
+    expect(changeManagedSkill(bot, "local-review", managedPrivateSkills(bot)[0]!.revision!, false)).toBe(true);
+    expect(changeManagedSkill(bot, "local-review", paused, true)).toBe(false);
+    expect(changeManagedSkill(bot, "local-review", managedPrivateSkills(bot)[0]!.revision!, true)).toBe(true);
+    expect(skillsSystemPrompt({ id: bot })).toContain("local-review");
+  });
+
   it("lands disabled, with provenance, and only reaches the prompt after enabling", () => {
     const installed = installSkill(bot, "github.com/x/y/skills/code-review", [
       { path: "SKILL.md", content: SKILL("code-review") },

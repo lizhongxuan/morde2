@@ -1115,6 +1115,8 @@ func serve(ctx context.Context, configPath string) error {
 		})
 	}
 	var openMausBots *app.OpenMausBotService
+	var routineAuthority api.OpenMausBotRoutineAuthority
+	var coordinationAuthority api.OpenMausBotCoordinationAuthority
 	openMausBotResourceCapabilities, err := app.NewOpenMausBotResourceCapabilityService(store)
 	if err != nil {
 		return fmt.Errorf("initialize OpenMausBot resource authorization: %w", err)
@@ -1132,11 +1134,21 @@ func serve(ctx context.Context, configPath string) error {
 		return fmt.Errorf("initialize OpenMausBot model authorization: %w", err)
 	}
 	if openMausBotRuntimeManager != nil {
+		routineAuthority, err = app.NewOpenMausBotRoutineAuthority(store, openMausBotRuntimeManager)
+		if err != nil {
+			return fmt.Errorf("initialize OpenMausBot routine authority: %w", err)
+		}
 		openMausBots, err = app.NewOpenMausBotServiceWithCapabilities(store, openMausBotRuntimeManager, openMausBotModelCapabilities,
 			openMausBotResourceCapabilities)
 		if err != nil {
 			return fmt.Errorf("initialize OpenMausBot service: %w", err)
 		}
+		openMausBots.SetAttachmentReader(openMausBotResourceExecutor)
+		coordinationAuthority, err = app.NewOpenMausBotCoordinationAuthority(store, openMausBotRuntimeManager)
+		if err != nil {
+			return fmt.Errorf("initialize OpenMausBot coordination authority: %w", err)
+		}
+		openMausBots.SetDelegationWriteEnabled(openMausBots.OpenMausBotModelWriteEnabled())
 	}
 	var routineNotificationSource interface {
 		ProcessPending(context.Context, int32) (int, error)
@@ -1215,6 +1227,8 @@ func serve(ctx context.Context, configPath string) error {
 		OpenMausBotResourceTools:     openMausBotResourceGrants,
 		OpenMausBotResourceExecutor:  openMausBotResourceExecutor,
 		OpenMausBotRuntimes:          openMausBotRuntimeManager,
+		RoutineAuthority:             routineAuthority,
+		CoordinationAuthority:        coordinationAuthority,
 		OpenMausBotModelCapabilities: openMausBotModelCapabilities,
 		OpenMausBotModelExecutions:   openMausBotRuntimeManager,
 		MCPDisabled:                  !cfg.MCP.Enabled,
