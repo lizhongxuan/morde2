@@ -25,7 +25,9 @@ func syntheticOpenMausBotManager(t *testing.T, ownerID string, server *httptest.
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := &OpenMausBotManager{dataRoot: root, instances: make(map[string]*openMausBotManagedInstance)}
+	manager := &OpenMausBotManager{dataRoot: root, instances: make(map[string]*openMausBotManagedInstance),
+		client: &http.Client{Transport: server.Client().Transport, Timeout: openMausBotHealthTimeout, CheckRedirect: rejectOpenMausBotRedirects},
+	}
 	key := openMausBotUserKey(ownerID)
 	state, _, err := manager.readOrCreateState(key)
 	if err != nil {

@@ -46,6 +46,7 @@ const routineNotifications = [
 ];
 let monitorMode = 'unavailable';
 let taskMode = 'unavailable';
+let denyTimeline = false;
 let routines = [];
 let routineRunTask;
 let nextRoutineID = 1;
@@ -150,7 +151,7 @@ async function proxyManagedAPI(request, response, url) {
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', 'http://127.0.0.1');
-  if (delegationMode && (url.pathname === '/api/bot-tasks' || url.pathname.endsWith('/delegated-tasks'))) {
+  if (delegationMode && (url.pathname === '/api/bot-tasks' || url.pathname === '/api/bot-tasks/timeline' || url.pathname.endsWith('/delegated-tasks'))) {
     return proxyManagedAPI(request, response, url);
   }
   if (managed && /^\/api\/(capabilities|auth|me|bots|bot-tasks|bot-requests|available-models)(?:\/|$)/u.test(url.pathname)) {
@@ -358,6 +359,14 @@ const server = createServer(async (request, response) => {
     if (monitorMode === 'unavailable') return json({ error: { code: 'internal', message: 'private synthetic monitor diagnostic' } }, 503);
     return json({ items: [], next_cursor: null });
   }
+  if (url.pathname === '/api/bot-tasks/timeline') {
+    if (denyTimeline) return json({ error: { code: 'forbidden', message: 'private timeline' } }, 403);
+    return json({ bot_id: routineBotID, task_id: 'synthetic-task-1', linked: true, truncated: false,
+      items: [{ kind: 'start', title: '创建工作任务' },
+        ...Array.from({ length: 13 }, (_, i) => ({ kind: 'tool', title: '调用工具',
+          tool_name: i === 12 ? 'mcp__docs__' + 'fetch'.repeat(25) : 'WebSearch',
+          outcome: i === 12 ? 'failed' : 'ok', output_size: 1000, clipped: true, at: new Date().toISOString() }))] });
+  }
   if (url.pathname === '/api/bot-tasks') {
     if (taskMode === 'unavailable') return json({ error: { code: 'internal', message: 'private synthetic task diagnostic' } }, 503);
     if (taskMode === 'forbidden') return json({ error: { code: 'forbidden', message: 'private synthetic access diagnostic' } }, 403);
@@ -507,6 +516,19 @@ async function exerciseDelegationReports(page) {
     const detail = tasks.getByRole('article', { name: '任务详情' });
     await detail.locator('.bot-task-detail-meta').filter({ hasText: name }).waitFor();
     await detail.getByRole('link', { name: '打开关联对话' }).waitFor();
+    const trace = detail.getByRole('region', { name: '执行过程' });
+    const tools = trace.getByRole('button', { name: /仅看工具/u });
+    await tools.click();
+    const bash = trace.locator('li').filter({ hasText: 'Bash' });
+    await bash.waitFor();
+    assert.equal(await bash.count(), 1);
+    await bash.locator('summary').press('Enter');
+    await bash.locator('details[open]').waitFor();
+    assert.doesNotMatch(await trace.innerText(), /echo hi/u);
+    await trace.getByRole('button', { name: '全部', exact: true }).click();
+    await trace.getByText('收到委派', { exact: true }).waitFor();
+    await trace.getByText('委派结束', { exact: true }).waitFor();
+    await trace.getByRole('button', { name: '刷新执行过程' }).click();
     if (name === 'Code' || delegationAction === 'finish') {
       await detail.getByRole('heading', { name: '工具回执' }).waitFor();
       const report = detail.locator('section').filter({ hasText: 'Bot 报告' });
@@ -808,6 +830,22 @@ async function main() {
     await taskPanel.getByText('本地合成任务').waitFor({ timeout: 10000 });
     assert.equal(await taskPanel.locator('.bot-task-feed-error[role="alert"]').count(), 0,
       'successful retry must clear the task error');
+
+    await taskPanel.getByText('本地合成任务').click();
+    const taskTrace = taskPanel.getByRole('region', { name: '执行过程' });
+    await taskTrace.getByRole('button', { name: '查看更早的 2 条' }).click();
+    await taskTrace.getByText('创建工作任务').waitFor();
+    await taskTrace.getByRole('button', { name: '仅看工具 · 13' }).click();
+    await taskTrace.locator('summary').last().press('Enter');
+    await taskTrace.getByText('输出片段 1000 字节').last().waitFor();
+    assert.ok(await taskTrace.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'timeline overflowed the side panel');
+    denyTimeline = true;
+    await taskTrace.getByRole('button', { name: '刷新执行过程' }).click();
+    await taskTrace.getByText('当前账号无权查看执行过程。').waitFor();
+    assert.doesNotMatch(await taskTrace.innerText(), /WebSearch|mcp__docs__|private timeline/u);
+    denyTimeline = false;
+    await taskPanel.getByRole('button', { name: '返回列表' }).click();
+    process.stdout.write('PASS task panel: timeline expansion, narrow layout, access revoked\n');
 
     taskMode = 'forbidden';
     await portalPage.getByRole('button', { name: '隐藏任务侧栏' }).click();

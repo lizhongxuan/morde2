@@ -232,6 +232,9 @@ func runOpenMausBotDelegation(t *testing.T, action string) {
 	// and result ownership must be recoverable from the stored identities.
 	for _, settled := range []bool{false, true} {
 		manager, _ := newOpenMausBotMessageTestManager(t, handler)
+		// Exercise a health recheck even on fast machines. An Electron cold
+		// start can outlast the five-second health cache.
+		manager.instances[openMausBotUserKey(principal.UserID)].checked = time.Time{}
 		service, err := app.NewOpenMausBotService(store, manager)
 		if err != nil {
 			t.Fatal(err)
@@ -277,6 +280,19 @@ func runOpenMausBotDelegation(t *testing.T, action string) {
 				row.MainConversationID != store.main.ID || row.Status != status {
 				t.Fatalf("child %d: wrong handoff row %s (%s)", index, row.ID, row.Status)
 			}
+			timeline, timelineErr := service.TaskTimeline(ctx, principal, row.BotID, row.ID)
+			if timelineErr != nil || !timeline.Linked || timeline.Truncated || len(timeline.Items) < 2 || timeline.Items[0].Kind != "handoff" {
+				t.Fatalf("timeline for child %d linked=%t partial=%t count=%d err=%v", index, timeline.Linked, timeline.Truncated, len(timeline.Items), timelineErr)
+			}
+			tools := 0
+			for _, event := range timeline.Items {
+				if event.Kind == "tool" && event.ToolName == "Bash" {
+					tools++
+				}
+			}
+			if tools != 1 || (timeline.Items[len(timeline.Items)-1].Kind == "finish") != settled {
+				t.Fatalf("unexpected timeline for child %d: Bash=%d, events=%d", index, tools, len(timeline.Items))
+			}
 			t.Logf("child %d: %s, report bytes=%d, tool receipts=%d", index, state, len(match.ResultReport), len(match.Evidence))
 		}
 		if settled && os.Getenv("MORDE_OPENMAUSBOT_PC_E2E") == "1" {
@@ -303,7 +319,7 @@ func (v delegationSession) VerifySession(_ context.Context, cookie string) (iden
 	return v.principal, nil
 }
 
-// Serve only the two read routes under the fixture identity. The desktop
+// Serve only the task read routes under the fixture identity. The desktop
 // harness supplies the remaining system and login endpoints locally.
 func checkDelegationDesktop(t *testing.T, ctx context.Context, service *app.OpenMausBotService, principal identity.Principal, action string) {
 	t.Helper()
@@ -326,7 +342,7 @@ func checkDelegationDesktop(t *testing.T, ctx context.Context, service *app.Open
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || (r.URL.Path != "/api/bot-tasks" && !strings.HasSuffix(r.URL.Path, "/delegated-tasks")) {
+		if r.Method != http.MethodGet || (r.URL.Path != "/api/bot-tasks" && r.URL.Path != "/api/bot-tasks/timeline" && !strings.HasSuffix(r.URL.Path, "/delegated-tasks")) {
 			http.NotFound(w, r)
 			return
 		}

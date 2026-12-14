@@ -50,8 +50,6 @@
 .bot-task-load-more:disabled { color: var(--bot-task-muted); cursor: wait; }
 .bot-task-detail { display: flex; min-width: 0; min-height: 0; flex-direction: column; align-items: flex-start; gap: 14px; overflow: auto; padding: 22px 25px; background: var(--surface, #fff); }
 .bot-task-page-body > .bot-task-detail { border-left: 1px solid var(--bot-task-border); }
-.bot-task-detail-empty { justify-content: center; align-items: center; color: var(--bot-task-muted); }
-.bot-task-detail-empty p { margin: 0; font-size: 12px; }
 .bot-task-back { margin: -2px 0 0; padding: 3px 0; border: 0; color: var(--bot-task-brand); background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
 .bot-task-detail-heading { display: flex; width: 100%; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .bot-task-detail-heading > div { display: grid; min-width: 0; gap: 6px; }
@@ -107,3 +105,37 @@
 }
 .bot-task-page-header small { color: var(--bot-task-muted); font-size: 12px; }
 .bot-task-page-body > .bot-task-list-pane, .bot-task-page-body > .bot-task-detail { flex: 1; min-height: 0; overflow: auto; }
+
+.bot-task-timeline { min-width: 0; grid-template-columns: minmax(0, 1fr); font-size: 12px; }
+.bot-task-timeline-header { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; }
+.bot-task-timeline-header h3 { margin-right: auto; color: var(--bot-task-ink); font-size: 12px; }
+.bot-task-timeline-header [role="group"] { display: flex; flex-wrap: wrap; padding: 2px; border-radius: 8px; background: var(--side, #f3f7fd); }
+.bot-task-timeline button { min-height: 26px; padding: 3px 6px; border: 0; border-radius: 6px; color: var(--bot-task-brand); background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
+.bot-task-timeline button[aria-pressed="false"] { color: var(--bot-task-muted); }
+.bot-task-timeline button[aria-pressed="true"] { background: var(--surface, #fff); box-shadow: 0 1px 3px #2637501a; font-weight: 600; }
+.bot-task-timeline button:disabled { color: var(--bot-task-muted); cursor: wait; }
+.bot-task-timeline :is(button, summary):focus-visible { outline: 2px solid var(--bot-task-brand); outline-offset: 1px; }
+.bot-task-timeline :is(button:enabled, summary):hover { background: var(--brand-soft, #edf4ff); }
+.bot-task-timeline > p { color: var(--bot-task-muted); font-size: 11px; }
+.bot-task-timeline > .bot-task-timeline-note, .bot-task-event-clip, .bot-task-outcome.is-pending { color: #8a5b08; }
+.bot-task-event-more { justify-self: start; }
+.bot-task-events { margin: 0; padding: 0; list-style: none; }
+.bot-task-event { position: relative; padding-left: 15px; }
+.bot-task-event::before { position: absolute; top: 0; bottom: 0; left: 5px; width: 1px; background: var(--bot-task-border); content: ''; }
+.bot-task-event:first-child::before { top: 15px; }
+.bot-task-event:last-child::before { bottom: calc(100% - 15px); }
+.bot-task-event::after { position: absolute; top: 12px; left: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--bot-task-muted); content: ''; }
+.bot-task-event.is-tool::after { background: var(--bot-task-brand); }
+.bot-task-event summary { display: flex; align-items: center; border-radius: 6px; cursor: pointer; list-style: none; }
+.bot-task-event summary::after { flex: none; width: 5px; height: 5px; margin: 0 6px; border: solid var(--bot-task-muted); border-width: 0 1px 1px 0; transform: rotate(-45deg); content: ''; }
+.bot-task-event details[open] summary::after { transform: rotate(45deg); }
+.bot-task-event-line { display: flex; flex: 1; min-width: 0; min-height: 31px; align-items: center; flex-wrap: wrap; gap: 3px 7px; padding: 5px; line-height: 1.5; }
+.bot-task-event-title { flex: 1 1 42%; overflow-wrap: anywhere; }
+.bot-task-event-title bdi { font-family: ui-monospace, monospace; }
+.bot-task-event.is-tool .bot-task-event-title { color: var(--bot-task-brand); font-weight: 600; }
+.bot-task-event time, .bot-task-outcome, .bot-task-event-info, .bot-task-event-clip { font-size: 11px; font-variant-numeric: tabular-nums; }
+.bot-task-event time, .bot-task-outcome, .bot-task-event-info { color: var(--bot-task-muted); }
+.bot-task-outcome.is-ok { color: #16714e; }
+.bot-task-outcome.is-failed { color: #a52e26; }
+.bot-task-event-info { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 6px 9px; margin: 1px 0 6px; border-radius: 7px; background: var(--side, #f3f7fd); overflow-wrap: anywhere; }
+.bot-task-event-info p { width: 100%; white-space: pre-wrap; }

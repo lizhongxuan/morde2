@@ -120,6 +120,40 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /api/bot-tasks/timeline:
+    get:
+      tags: [Bot engine]
+      operationId: getOpenMausBotTaskTimeline
+      summary: Read the current user's active task branch and tool receipts
+      description: >-
+        Match the exact id from the Bot task feed. No caller-supplied thread or message cursor.
+        Reads up to 2000 recent messages from the linked work thread, stopping at the current
+        assignment for a reused thread. linked=false allows task-level events only.
+        truncated marks missing history or an unverified boundary. Events follow execution order.
+        Byte counts refer only to the visible wire fragments. No raw arguments, tool outputs or private reasoning.
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      parameters:
+        - name: bot_id
+          in: query
+          required: true
+          schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' }
+        - name: task_id
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 512 }
+      responses:
+        '200':
+          description: Task timeline with disclosure limits
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenMausBotTaskTimeline' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/bots:
     get:
       tags: [Bot engine]
@@ -14638,6 +14672,30 @@ components:
         kind: { type: string, enum: [bot, person] }
         name: { type: string, maxLength: 80 }
       additionalProperties: false
+    OpenMausBotTaskTimeline:
+      type: object
+      required: [bot_id, task_id, linked, truncated, items]
+      properties:
+        bot_id: { type: string }
+        task_id: { type: string }
+        linked: { type: boolean }
+        truncated: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OpenMausBotTaskEvent' }
+    OpenMausBotTaskEvent:
+      type: object
+      required: [kind, title]
+      properties:
+        kind: { type: string, enum: [start, request, approval, question, tool, activity, reply, handoff, finish] }
+        title: { type: string, minLength: 1 }
+        at: { type: string, format: date-time }
+        tool_name: { type: string, maxLength: 200 }
+        outcome: { type: string, enum: [ok, failed, cancelled, pending, unknown] }
+        detail: { type: string }
+        input_size: { type: integer, minimum: 0 }
+        output_size: { type: integer, minimum: 0 }
+        clipped: { type: boolean }
     OpenMausBotTaskFeedItem:
       type: object
       description: A task row derived only from an explicit OpenMausBot work marker, handoff, or RoutineRun.

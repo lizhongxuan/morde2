@@ -44,6 +44,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bot-tasks/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the current user's active task branch and tool receipts
+         * @description Match the exact id from the Bot task feed. No caller-supplied thread or message cursor. Reads up to 2000 recent messages from the linked work thread, stopping at the current assignment for a reused thread. linked=false allows task-level events only. truncated marks missing history or an unverified boundary. Events follow execution order. Byte counts refer only to the visible wire fragments. No raw arguments, tool outputs or private reasoning.
+         */
+        get: operations["getOpenMausBotTaskTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots": {
         parameters: {
             query?: never;
@@ -10494,6 +10514,27 @@ export interface components {
             kind: "bot" | "person";
             name?: string;
         };
+        OpenMausBotTaskTimeline: {
+            bot_id: string;
+            task_id: string;
+            linked: boolean;
+            truncated: boolean;
+            items: components["schemas"]["OpenMausBotTaskEvent"][];
+        };
+        OpenMausBotTaskEvent: {
+            /** @enum {string} */
+            kind: "start" | "request" | "approval" | "question" | "tool" | "activity" | "reply" | "handoff" | "finish";
+            title: string;
+            /** Format: date-time */
+            at?: string;
+            tool_name?: string;
+            /** @enum {string} */
+            outcome?: "ok" | "failed" | "cancelled" | "pending" | "unknown";
+            detail?: string;
+            input_size?: number;
+            output_size?: number;
+            clipped?: boolean;
+        };
         /** @description A task row derived only from an explicit OpenMausBot work marker, handoff, or RoutineRun. */
         OpenMausBotTaskFeedItem: {
             id: string;
@@ -14458,6 +14499,36 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOpenMausBotTaskTimeline: {
+        parameters: {
+            query: {
+                bot_id: string;
+                task_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Task timeline with disclosure limits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenMausBotTaskTimeline"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };

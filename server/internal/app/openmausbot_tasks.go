@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -118,23 +119,27 @@ const (
 )
 
 type OpenMausBotTaskFeedItem struct {
-	ID                 string
-	Source             OpenMausBotTaskFeedSource
-	BotID              string
-	BotName            string
-	Title              string
-	Status             string
-	StatusDetail       string
-	UpdatedAt          *time.Time
-	ThreadID           string
-	ConversationID     string
-	MainBotID          string
-	MainConversationID string
-	DelegationID       string
-	RoutineID          string
-	RoutineRunID       string
-	WaitingOn          *OpenMausBotTaskWaitingOn
-	Why                string
+	// Private source bindings for owner-checked detail reads. Never copied into the feed DTO.
+	runtimeBotID          string
+	assignmentID          string
+	startedAt, finishedAt *int64
+	ID                    string
+	Source                OpenMausBotTaskFeedSource
+	BotID                 string
+	BotName               string
+	Title                 string
+	Status                string
+	StatusDetail          string
+	UpdatedAt             *time.Time
+	ThreadID              string
+	ConversationID        string
+	MainBotID             string
+	MainConversationID    string
+	DelegationID          string
+	RoutineID             string
+	RoutineRunID          string
+	WaitingOn             *OpenMausBotTaskWaitingOn
+	Why                   string
 }
 
 type OpenMausBotTaskFeedPage struct {
@@ -336,6 +341,7 @@ func (s *OpenMausBotService) ListTaskFeed(ctx context.Context, principal identit
 			item := OpenMausBotTaskFeedItem{
 				ID: taskFeedItemID(bot.ID, string(OpenMausBotTaskFeedRoutineRun), run.ID), Source: OpenMausBotTaskFeedRoutineRun,
 				BotID: bot.ID, BotName: boundedOpenMausBotTaskText(bot.Name, 80), Title: routineNames[run.RoutineID],
+				runtimeBotID: bot.RuntimeID, startedAt: run.StartedAt, finishedAt: run.FinishedAt,
 				Status: status, StatusDetail: detail, UpdatedAt: updatedAt, RoutineID: run.RoutineID, RoutineRunID: run.ID,
 			}
 			if task, linked := routineThreads[run.ID]; linked {
@@ -380,6 +386,7 @@ func (s *OpenMausBotService) ListTaskFeed(ctx context.Context, principal identit
 			item := OpenMausBotTaskFeedItem{
 				ID: taskFeedItemID(bot.ID, string(source), feedTaskStableSourceID(task, source)), Source: source,
 				BotID: bot.ID, BotName: boundedOpenMausBotTaskText(bot.Name, 80), Title: boundedOpenMausBotTaskText(task.Title, openMausBotTaskFeedTextLimit),
+				runtimeBotID: bot.RuntimeID, startedAt: task.CreatedAt,
 				Status: status, StatusDetail: detail, UpdatedAt: updatedAt, ThreadID: threadID, ConversationID: conversationIDs[threadID],
 				WaitingOn: waitingOn, Why: why,
 			}
@@ -387,6 +394,11 @@ func (s *OpenMausBotService) ListTaskFeed(ctx context.Context, principal identit
 				item.Title = "未命名任务"
 			}
 			if task.Handoff != nil {
+				// A reused work thread's creation date is not the start of this assignment.
+				item.assignmentID, item.startedAt = task.Handoff.ID, nil
+				if status == "ended" {
+					item.finishedAt = &task.Handoff.At
+				}
 				mainBotID, mainConversationID, err := resolveParent(task)
 				if err != nil {
 					return OpenMausBotTaskFeedPage{}, err
@@ -748,6 +760,23 @@ func projectOpenMausBotTaskReceipts(page OpenMausBotRuntimeMessagePage, delegati
 	evidence := make([]OpenMausBotTaskEvidence, 0, openMausBotTaskEvidenceLimit)
 	truncated := page.HasMore
 	inScope := !page.HasMore
+	if page.ActiveLeafID != nil {
+		// The report and timeline must follow the same active branch. For
+		// branch-aware pages require this assignment's opening marker too.
+		inScope, truncated = false, true
+		wanted := *page.ActiveLeafID
+		branch := make([]OpenMausBotRuntimeMessage, 0, len(page.Items))
+		for i := len(page.Items) - 1; i >= 0 && wanted != ""; i-- {
+			var edge struct{ ID, ParentID string }
+			if json.Unmarshal(page.Items[i].Payload, &edge) != nil || edge.ID != wanted {
+				continue
+			}
+			branch = append(branch, page.Items[i])
+			wanted = edge.ParentID
+		}
+		slices.Reverse(branch)
+		page.Items = branch
+	}
 	for _, message := range page.Items {
 		var row struct {
 			ID            string          `json:"id"`
@@ -777,7 +806,7 @@ func projectOpenMausBotTaskReceipts(page OpenMausBotRuntimeMessagePage, delegati
 		if row.RoomRequest != nil && row.RoomRequest.Phase == "request" {
 			report, evidence = "", evidence[:0]
 			inScope = row.RoomRequest.ID == delegationID
-			truncated = false
+			truncated = !inScope
 			continue
 		}
 		if !inScope || len(row.From) != 0 || row.RoomRequest != nil {
@@ -792,7 +821,8 @@ func projectOpenMausBotTaskReceipts(page OpenMausBotRuntimeMessagePage, delegati
 			!validOpenMausBotClientMessageID(row.ID) || strings.TrimSpace(row.Tool.Name) == "" {
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(row.Tool.Name)), "notice:") {
+		toolName := taskToolName(row.Tool.Name)
+		if toolName == "" {
 			continue
 		}
 		if len(evidence) == openMausBotTaskEvidenceLimit {
@@ -800,7 +830,7 @@ func projectOpenMausBotTaskReceipts(page OpenMausBotRuntimeMessagePage, delegati
 			continue
 		}
 		evidence = append(evidence, OpenMausBotTaskEvidence{MessageID: row.ID,
-			ToolName: boundedOpenMausBotTaskText(row.Tool.Name, 200), OK: *row.Tool.OK,
+			ToolName: toolName, OK: *row.Tool.OK,
 			TurnID: boundedOpenMausBotTaskID(row.TurnID, 128)})
 	}
 	return report, evidence, truncated

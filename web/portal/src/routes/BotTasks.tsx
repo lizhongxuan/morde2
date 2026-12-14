@@ -9,12 +9,14 @@ import {
   listOpenMausBots,
   openMausBotTaskFeedQueryKey,
   type OpenMausBotTask,
+  type OpenMausBotTaskEvent,
   type OpenMausBotTaskPage,
 } from '../app/openmausbot-api';
 import { errorDetails } from '../app/api';
 import { useAuth } from '../app/auth';
 import { MordeIcon } from '../components/MordeIcon';
 import { TaskFilterContext } from '../app/bot-workbench';
+import { BotTaskTimeline, useBotTaskTimeline } from './BotTaskTimeline';
 import './BotTasks.css';
 
 type FeedVariant = 'page' | 'panel';
@@ -187,8 +189,9 @@ function TaskList(props: {
   </div>;
 }
 
-function DelegationReport({ userID, item, mainBot, conversation, delegation }: {
+function DelegationReport({ userID, item, mainBot, conversation, delegation, events }: {
   userID: string; item: OpenMausBotTask; mainBot: string; conversation: string; delegation: string;
+  events?: OpenMausBotTaskEvent[];
 }) {
   const query = useQuery({
     queryKey: ['openmausbot-delegation', userID, mainBot, conversation, item.bot_id, delegation, item.status_detail],
@@ -214,23 +217,25 @@ function DelegationReport({ userID, item, mainBot, conversation, delegation }: {
     </div>;
   }
   const { result_report: report, evidence, evidence_truncated: truncated, state } = query.data;
+  const calls = events?.filter((event) => event.kind === 'tool');
+  const sameReceipts = evidence.length > 0 && calls?.length === evidence.length && evidence.every((entry, i) =>
+    entry.tool_name === calls[i]?.tool_name && calls[i]?.outcome === (entry.ok ? 'ok' : 'failed'));
   return <>
     {state === 'done' && <section className="bot-task-detail-section">
       <h3>Bot 报告</h3><p style={{ whiteSpace: 'pre-wrap' }}>{report.trim() || '未收到可展示的报告。'}</p>
     </section>}
     {(evidence.length > 0 || truncated) && <section className="bot-task-detail-section">
       <h3>工具回执</h3>
-      {evidence.map((entry) => <p key={entry.message_id}>{entry.tool_name} · {entry.ok ? '成功' : '失败'}</p>)}
+      {sameReceipts ? <p>{evidence.length} 条回执可在上方执行过程中查看。</p>
+        : evidence.map((entry) => <p key={entry.message_id}>{entry.tool_name} · {entry.ok ? '成功' : '失败'}</p>)}
       {truncated && <p>仅显示部分记录。</p>}
     </section>}
   </>;
 }
 
-function TaskDetail(props: { userID: string; item?: OpenMausBotTask; onBack?: () => void; historyWindowDays?: number }) {
+function TaskDetail(props: { userID: string; item: OpenMausBotTask; onBack?: () => void; historyWindowDays?: number }) {
   const item = props.item;
-  if (!item) return <section className="bot-task-detail bot-task-detail-empty" aria-label="任务详情">
-    <p>选择一项任务查看详情。</p>
-  </section>;
+  const timeline = useBotTaskTimeline(props.userID, item);
   const detail = taskDetailLabel(item);
   const reasonHeading = item.status_detail === 'failed' || item.status_detail === 'cancelled' || item.status_detail === 'missed'
     ? '结束原因' : '任务说明';
@@ -258,7 +263,9 @@ function TaskDetail(props: { userID: string; item?: OpenMausBotTask; onBack?: ()
     {item.status === 'unknown' && <p className="bot-task-detail-caveat">当前没有可确认的执行结果，请稍后查看。</p>}
     {item.status === 'ended' && <p className="bot-task-detail-caveat">运行已结束，结果尚未核验。</p>}
     {item.source === 'routine_run' && props.historyWindowDays && <p className="bot-task-detail-caveat">计划运行记录仅覆盖最近 {props.historyWindowDays} 天。</p>}
-    {main && <DelegationReport userID={props.userID} item={item} {...main} />}
+    <BotTaskTimeline timeline={timeline} />
+    {main && <DelegationReport userID={props.userID} item={item} {...main}
+      events={timeline.data?.linked && !timeline.data.truncated ? timeline.data.items : undefined} />}
     {conversationLink && <Link className="button button-secondary button-small bot-task-conversation-link" to={conversationLink}>打开关联对话</Link>}
     {!conversationLink && <p className="bot-task-detail-caveat">没有可访问的关联对话。</p>}
   </article>;

@@ -115,6 +115,9 @@ export type OpenMausBotTaskPage = {
   truncated: boolean;
 };
 
+export type OpenMausBotTaskEvent = components['schemas']['OpenMausBotTaskEvent'];
+export type OpenMausBotTaskTimeline = components['schemas']['OpenMausBotTaskTimeline'];
+
 export type OpenMausBotConversationRequest = {
   revision: string;
   bot_id: string;
@@ -325,6 +328,63 @@ export function listOpenMausBotTasks(input: { botID?: string; cursor?: string | 
     }
     return page;
   });
+}
+
+const taskEventKinds: readonly OpenMausBotTaskEvent['kind'][] = [
+  'start', 'request', 'approval', 'question', 'tool', 'activity', 'reply', 'handoff', 'finish',
+];
+const taskEventOutcomes: readonly OpenMausBotTaskEvent['outcome'][] = ['ok', 'failed', 'cancelled', 'pending', 'unknown'];
+
+function parseTaskEvent(value: unknown): OpenMausBotTaskEvent | null {
+  if (!isRecord(value) || !taskEventKinds.includes(value.kind as OpenMausBotTaskEvent['kind']) ||
+    typeof value.title !== 'string' || !value.title.trim()) return null;
+  // Keep the cache as narrow as the visible timeline. Never retain raw tool payloads.
+  const event: OpenMausBotTaskEvent = { kind: value.kind as OpenMausBotTaskEvent['kind'], title: value.title };
+  if (value.at !== undefined) {
+    if (!isTimestampString(value.at)) return null;
+    event.at = value.at;
+  }
+  if (value.outcome !== undefined) {
+    if (!taskEventOutcomes.includes(value.outcome as OpenMausBotTaskEvent['outcome'])) return null;
+    event.outcome = value.outcome as OpenMausBotTaskEvent['outcome'];
+  }
+  for (const key of ['tool_name', 'detail'] as const) {
+    if (value[key] === undefined) continue;
+    if (typeof value[key] !== 'string') return null;
+    event[key] = value[key];
+  }
+  for (const key of ['input_size', 'output_size'] as const) {
+    const size = value[key];
+    if (size === undefined) continue;
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return null;
+    event[key] = size;
+  }
+  if (value.clipped !== undefined) {
+    if (typeof value.clipped !== 'boolean') return null;
+    event.clipped = value.clipped;
+  }
+  return event;
+}
+
+export async function getOpenMausBotTaskTimeline(input: {
+  botID: string; taskID: string; signal?: AbortSignal;
+}): Promise<OpenMausBotTaskTimeline> {
+  const { botID, taskID, signal } = input;
+  if (!botID || !taskID) throw new ApiError({ code: 'invalid_argument', status: 400, message: '缺少任务信息' });
+  const params = new URLSearchParams({ bot_id: botID, task_id: taskID });
+  const data = await requestOpenMausBotJSON<unknown>(`/api/bot-tasks/timeline?${params}`, { signal, cache: 'no-store' });
+  if (!isRecord(data) || data.bot_id !== botID || data.task_id !== taskID) {
+    throw new ApiError({ code: 'task_mismatch', status: 502, message: '无法核对任务归属' });
+  }
+  const invalid = () => new ApiError({ code: 'invalid_timeline', status: 502, message: '无法读取执行过程' });
+  if (typeof data.truncated !== 'boolean' || typeof data.linked !== 'boolean' || !Array.isArray(data.items)) throw invalid();
+  const items: OpenMausBotTaskEvent[] = [];
+  for (const value of data.items) {
+    const event = parseTaskEvent(value);
+    if (!event) throw invalid();
+    items.push(event);
+  }
+  return { bot_id: botID, task_id: taskID, items, truncated: data.truncated, linked: data.linked };
 }
 
 function isOpenMausBotConversationRequest(value: unknown): value is OpenMausBotConversationRequest {

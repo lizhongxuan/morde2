@@ -381,8 +381,8 @@
     .task-detail-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin:12px 0; }
     .task-detail-heading h2 { margin:0; font-size:15px; line-height:1.5; overflow-wrap:anywhere; }
     .task-detail-state { padding:4px 7px; border-radius:8px; background:#f0f4f9; }
-    .task-detail-meta { display:grid; gap:9px; padding:12px 0; border-top:1px solid #edf2f9; border-bottom:1px solid #edf2f9; }
-    .task-detail-meta div { display:grid; grid-template-columns:64px minmax(0,1fr); gap:8px; font-size:11px; line-height:1.5; }
+    .task-detail-meta { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:5px 10px; padding:9px 0; border-top:1px solid #edf2f9; border-bottom:1px solid #edf2f9; }
+    .task-detail-meta div { display:grid; grid-template-columns:54px minmax(0,1fr); gap:6px; font-size:11px; line-height:1.5; }
     .task-detail-meta span { color:var(--muted); }
     .task-detail-meta strong { font-weight:600; overflow-wrap:anywhere; }
     .task-detail-note { margin:12px 0 0; color:var(--sub); font-size:11px; line-height:1.6; }
@@ -390,12 +390,38 @@
     .task-result strong { font-size:12px; }
     .task-result p { margin:8px 0; font-size:11px; line-height:1.6; }
     .task-result small { color:var(--sub); font-size:10px; }
-    .task-records { margin-top:13px; padding-top:12px; border-top:1px solid #edf2f9; }
-    .task-records h3 { margin:0 0 7px; font-size:12px; }
-    .task-records p { margin:0; color:var(--muted); font-size:11px; }
-    .task-record { display:flex; justify-content:space-between; gap:8px; padding:7px 0; color:var(--sub); font-size:11px; }
-    .task-record small { color:var(--muted); white-space:nowrap; }
-    .task-detail-actions { display:flex; gap:7px; flex-wrap:wrap; margin-top:14px; }
+    .task-detail-actions { display:flex; gap:7px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+    .task-detail-actions .btn { padding:0 9px; min-height:29px; font-size:11px; }
+    .task-records { margin-top:14px; }
+    .task-records .between { flex-wrap:wrap; gap:6px; }
+    .task-records h3 { margin:0; font-size:13px; }
+    .trace-filters { display:flex; padding:2px; background:#f0f5fb; border-radius:9px; }
+    .trace-filters button { border:0; border-radius:7px; padding:5px 9px; color:var(--sub); background:none; font-size:11px; }
+    .trace-filters button[aria-pressed=true] { background:white; box-shadow:0 1px 4px #29496919; color:#2264be; font-weight:600; }
+    .task-records p { margin:3px 0 0; color:var(--sub); font-size:11px; line-height:1.6; }
+    .task-records ol { list-style:none; padding:0; margin:12px 0 0; }
+    .task-record { position:relative; padding:0 0 14px 62px; line-height:18px; font-size:12px; overflow-wrap:anywhere; }
+    .task-record:last-child { padding-bottom:0; }
+    .task-record time { position:absolute; left:0; top:0; font-size:11px; font-variant-numeric:tabular-nums; color:var(--sub); }
+    .task-record:has(~ .task-record:not([hidden]))::before { content:""; position:absolute; top:9px; bottom:-9px; left:46px; border-left:1px solid #d7e5f6; }
+    .task-record::after { content:""; position:absolute; left:43px; top:6px; width:7px; height:7px; border-radius:50%; background:#9ab6d7; box-shadow:0 0 0 3px white; }
+    .task-record.is-tool::after { background:#5ba0eb; box-shadow:0 0 0 3px #ebf5ff; }
+    .task-record summary { display:flex; flex-wrap:wrap; align-items:center; gap:3px 6px; cursor:pointer; border-radius:5px; list-style:none; }
+    .task-record summary::-webkit-details-marker { display:none; }
+    .task-record summary:hover strong { color:var(--blue-deep); }
+    .task-record summary svg { color:var(--sub); }
+    .task-record details[open] summary svg { transform:rotate(90deg); }
+    .task-record code { font-size:11px; color:#2964a9; background:#eef6ff; border-radius:5px; padding:0 5px; }
+    .trace-state { margin-left:auto; color:var(--sub); font-size:11px; }
+    .trace-state.success { color:var(--green); }
+    .trace-state.failed { color:var(--red); }
+    .trace-receipt { display:flex; gap:3px 14px; flex-wrap:wrap; padding:7px 9px; margin:6px 0; border-radius:7px; color:var(--sub); background:#f6f9fd; font-size:11px; }
+    @media (min-width:780px) {
+      .task-center .task-detail-meta div { display:block; }
+      .task-center .task-detail-meta span { display:block; margin-bottom:3px; }
+      .task-center .task-record, .task-center .task-records h3 { font-size:13px; }
+      .task-center .task-records p, .task-center .task-detail-meta div { font-size:12px; }
+    }
     @media(max-width:400px) { .task-list-row { gap:7px; padding-inline:10px; } }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
     /* 在出错的组件内占位，窄栏会自行换行。 */
@@ -489,6 +515,8 @@
   const scenes=[
     ['chat','对话与工作区','切换 Bot，草稿随对话保留'],
     ['tasks','全部任务','筛选执行 Bot，查看记录和关联对话'],
+    ['task-trace','任务执行过程','查看任务请求、工具调用和答复'],
+    ['task-trace-panel','侧栏执行过程','在对话旁边展开工具回执'],
     ['bots','Bot 管理','查看每个 Bot 的设置和权限'],
     ['projects','项目','共享需要独立的项目权限'],
     ['inbox','待处理','审批或回答后核对数量'],
@@ -521,6 +549,11 @@
     state=initialState();
     state.scene=scene;
     if(Object.hasOwn(pages,scene))state.page=scene;
+    if(scene==='task-trace'||scene==='task-trace-panel'){
+      state.page=scene==='task-trace'?'tasks':'chat';
+      state.panelOpen=true;
+      state.taskSelected=taskKey(taskRows().find(t=>t.id==='preview-main-running'));
+    }
     if(scene==='bots')state.detailBot='';
     if(scene==='approval-unknown'){state.page='inbox';state.inboxSelection='approval';state.checkApproval=true}
     if(scene==='permissions'){state.page='resources';state.resourceTab='permissions'}
@@ -619,9 +652,49 @@
     ['preview-routine','routine_run','morde','每日工作整理','ended','completed','13T09:03']
   ];
   const requestLinks = {'preview-permission':'approval','preview-question':'question'};
+  // 合成的任务详情。回执只含片段元数据，时间只表示事件发生时间。
   const detailExamples = {
-    'preview-running':{evidence:[{tool_name:'检索资料',ok:true}]},
-    'preview-done':{result_report:'已整理参考资料与来源。', result_verified:false, evidence:[{tool_name:'读取资料',ok:true}]}
+    'preview-main-running':{events:[
+      {at:'10:18',title:'任务请求',text:'帮我梳理一下研发自动化应该先关注哪些方面。'},
+      {at:'10:18',title:'Morde 初步答复',text:'先明确要解决的问题，梳理流程和数据，再选一个可验证的小场景。'},
+      {at:'10:19',title:'授权检查',text:'可检索公开资料，未获准读取项目文件。'},
+      {at:'10:20',title:'检索资料',tool:'WebSearch',text:'找到 3 份持续集成与自动化测试指南。',receipt:{at:'10:20',ok:true,input:48,output:876,truncated:false}},
+      {at:'10:22',title:'阅读指南',tool:'WebFetch',text:'已提取合并前检查与测试结果反馈的相关章节。',receipt:{at:'10:22',ok:true,input:72,output:2048,truncated:true}},
+      {at:'10:24',title:'委派给研究助手',text:'请研究助手对比自动化测试和发布检查的适用场景。'},
+      {at:'10:28',title:'正在整理试点建议',text:'建议先跟踪测试反馈时间和人工复核次数，等待研究助手补充对比结果。'}
+    ]},
+    'preview-running':{events:[
+      {at:'10:24',title:'收到 Morde 委派',text:'对比自动化测试和发布检查的适用场景。'},
+      {at:'10:25',title:'检索资料',tool:'WebSearch',text:'已找到两种检查方式的公开案例。',receipt:{at:'10:25',ok:true,input:53,output:932,truncated:false}},
+      {at:'10:26',title:'正在对比',text:'按触发条件、人工投入和反馈时间整理差异。'}
+    ]},
+    'preview-permission':{events:[
+      {at:'10:23',title:'收到委派',text:'检查项目目录，说明各模块的用途。'},
+      {at:'10:24',title:'申请读取权限',text:'代码助手已申请读取云端电脑 A 上的研发项目。'}
+    ]},
+    'preview-question':{events:[
+      {at:'10:22',title:'研究助手发起追问',text:'整理行业资料时，应该优先关注哪些方面？'}
+    ]},
+    'preview-wait-bot':{events:[
+      {at:'10:20',title:'等待协作',text:'研究助手返回资料后，代码助手将汇总执行结果。'}
+    ]},
+    'preview-claimed':{events:[{at:'10:16',title:'代码助手已接手',text:'梳理项目配置建议。'}]},
+    'preview-done':{result_report:'已整理参考资料与来源。',result_verified:false,events:[
+      {at:'16:21',title:'收到委派',text:'汇总调研备忘中的参考资料并标注出处。'},
+      {at:'16:22',title:'授权检查',text:'允许读取本次委派附带的调研备忘。'},
+      {at:'16:23',title:'读取资料',tool:'Read',text:'已读取备忘中的 4 条参考资料。',receipt:{at:'16:23',ok:true,input:42,output:1176,truncated:false}},
+      {at:'16:30',title:'研究助手已答复',text:'合并重复引用后，已向 Morde 返回 3 条资料和对应来源。'}
+    ]},
+    'preview-failed':{events:[
+      {at:'15:08',title:'收到委派',text:'根据依赖清单复核版本风险。'},
+      {at:'15:09',title:'读取清单',tool:'Read',text:'指定目录中没有找到依赖清单。',receipt:{at:'15:09',ok:false,input:36,output:85,truncated:false}},
+      {at:'15:10',title:'代码助手已答复',text:'缺少依赖清单，暂时无法判断版本风险。'}
+    ]},
+    'preview-routine':{result_report:'今天优先确认调研范围，再核对本周工作重点。',result_verified:false,events:[
+      {at:'09:00',title:'计划触发',text:'每日工作整理 · 汇总未完成事项，给出今日建议。'},
+      {at:'09:01',title:'读取笔记',tool:'Read',text:'从已授权的个人工作笔记中整理出 2 项待办。',receipt:{at:'09:01',ok:true,input:39,output:428,truncated:false}},
+      {at:'09:03',title:'已生成今日清单',text:'Morde 已将整理结果保存到本次计划记录。'}
+    ]}
   };
   function taskRows(){
     if (['empty','task-denied','bot-error','loading','first-bot'].includes(state.scene)) return [];
@@ -658,19 +731,39 @@
       ${unknown.map(t=>button(escapeHTML(t.title)+' '+icon('right','ico-sm'),'task-open',`data-id="${escapeHTML(taskKey(t))}"`,'ghost')).join('')}</details>`:'';
     return `<div class="task-list" aria-label="任务列表">${groups}${note}${shown.length?'':'<div class="empty">当前范围暂无任务。</div>'}</div>`;
   }
+  function taskRecord(event){
+    const {at,title,text,tool,receipt}=event;
+    const status=receipt?.ok===true?'成功':receipt?.ok===false?'失败':'结果未知';
+    const heading=`<strong>${escapeHTML(title)}</strong>`;
+    const content=tool?`<details><summary>${heading}<code>${escapeHTML(tool)}</code>
+      <span class="trace-state ${receipt?.ok===true?'success':receipt?.ok===false?'failed':''}">${status}</span>${icon('right','ico-sm')}</summary>
+      <div class="trace-receipt">${receipt?`<span>回执时间 ${escapeHTML(receipt.at)}</span>
+        <span>输入片段 ${receipt.input} 字节</span><span>输出片段 ${receipt.output} 字节 · ${receipt.truncated?'已截断':'未截断'}</span>`:'暂无工具回执。'}</div>
+      </details>`:heading;
+    return `<li class="task-record ${tool?'is-tool':''}"><time>${escapeHTML(at)}</time>${content}<p>${escapeHTML(text)}</p></li>`;
+  }
+  function taskRecords(events=[]){
+    const tools=events.filter(e=>e.tool).length;
+    return `<section class="task-records" aria-label="执行过程"><div class="between"><h3>执行过程</h3>
+      ${tools?`<div class="trace-filters" role="group" aria-label="筛选执行过程">
+        <button data-action="trace-filter" data-value="all" aria-pressed="true">全部</button>
+        <button data-action="trace-filter" data-value="tools" aria-pressed="false">仅看工具 · ${tools}</button></div>`:''}</div>
+      ${events.length?`<ol>${events.map(taskRecord).join('')}</ol>`:'<p>暂无可查看的执行记录，无法确认是否调用过工具。</p>'}
+    </section>`;
+  }
   function taskDetail(task){
     const detail=detailExamples[task.id], link=requestLinks[task.id], thread=(state.threads[task.bot_id]||[]).find(t=>t.id===task.conversation_id);
-    const reason=task.why||({closed:'对话已关闭，任务结果尚未确认。',unknown:'尚未收到新的任务状态。',completed:'本次计划运行已结束。',working:'正在执行。',claimed:'执行 Bot 已接手。',done:'执行已结束，报告仍需核验。'})[task.status_detail];
+    const reason=task.why||({closed:'对话已关闭，任务结果尚未确认。',unknown:'尚未收到新的任务状态。'})[task.status_detail];
     const source={wire_task:'工作会话',handoff:'Bot 委派',routine_run:'计划运行'}[task.source];
-    return `<div class="task-detail"><button class="task-detail-back" data-action="task-back">${icon('left','ico-sm')} 返回任务列表</button>
-      <div class="task-detail-heading"><h2>${escapeHTML(task.title)}</h2>${taskLabels[task.status]?chip(taskLabels[task.status],task.status==='running'?'blue':''):''}</div>
+    return `<div class="task-detail"><div class="task-detail-actions">
+      <button class="task-detail-back" data-action="task-back">${icon('left','ico-sm')} 返回任务列表</button>
+      ${thread?button('查看关联对话','task-open-chat',`data-id="${escapeHTML(taskKey(task))}"`):''}</div>
+      <div class="task-detail-heading"><h2>${escapeHTML(task.title)}</h2>${chip(taskLabels[task.status]||'待核实',task.status==='running'?'blue':'')}</div>
       <div class="task-detail-meta"><div><span>来源</span><strong>${source}</strong></div><div><span>执行 Bot</span><strong>${escapeHTML(task.bot_name)}</strong></div>
         <div><span>最近更新</span><strong>${taskWhen(task.updated_at)}</strong></div><div><span>关联对话</span><strong>${thread?escapeHTML(thread.name):'无可用对话'}</strong></div></div>
-      ${reason?`<p class="task-detail-note">${escapeHTML(reason)}</p>`:''}
-      ${detail?.result_report?`<div class="task-result"><div class="between"><strong>Bot 报告</strong>${chip(detail.result_verified?'已核验':'未核验','amber')}</div><p>${escapeHTML(detail.result_report)}</p></div>`:''}
-      ${detail?.evidence?`<section class="task-records"><h3>工作记录</h3>${detail.evidence.map(e=>`<div class="task-record"><span>${escapeHTML(e.tool_name)}</span><small>${e.ok?'有成功回执':'有失败回执'}</small></div>`).join('')}</section>`:''}
-      <div class="task-detail-actions">${link&&state.scene!=='task-stale'&&task.status_detail==='waiting'?button('去处理','task-inbox',`data-id="${link}"`,'primary'):''}
-        ${thread?button('查看关联对话','task-open-chat',`data-id="${escapeHTML(taskKey(task))}"`):''}</div></div>`;
+      ${reason?`<div class="task-detail-actions task-detail-note">${escapeHTML(reason)}${link&&state.scene!=='task-stale'&&task.status_detail==='waiting'?button('去处理','task-inbox',`data-id="${link}"`,'primary'):''}</div>`:''}
+      ${detail?.result_report?`<div class="task-result"><div class="between"><strong>${task.source==='routine_run'?'计划结果':'Bot 报告'}</strong>${chip(detail.result_verified?'已核验':'未核验','amber')}</div><p>${escapeHTML(detail.result_report)}</p></div>`:''}
+      ${taskRecords(detail?.events)}</div>`;
   }
   function taskView(){
     if(state.scene==='task-denied')return notice('当前账号无权查看任务','如需访问，请联系管理员。');
@@ -849,6 +942,12 @@
     if(a==='thread'){state.sidebarOpen=false;setThread(el.dataset.id);render();if(window.matchMedia('(max-width: 720px)').matches)$('#composer textarea')?.focus({preventScroll:true});return}
     if(a==='new-thread'){state.sidebarOpen=false;state.showArchived=false;const id=`new-${state.nextId++}`;(state.threads[state.bot]||=[]).unshift({id,name:'新对话',meta:'刚刚创建 · 预览'});setThread(id);render();$('#composer textarea')?.focus({preventScroll:true});return}
     if(a==='right'){state.right=el.dataset.value;state.panelOpen=true;state.sidebarOpen=false;if(state.right==='tasks')state.taskSelected='';render();return}
+    if(a==='trace-filter'){
+      const records=el.closest('.task-records');
+      records.querySelectorAll('[data-action="trace-filter"]').forEach(control=>control.setAttribute('aria-pressed',String(control===el)));
+      records.querySelectorAll('.task-record:not(.is-tool)').forEach(row=>row.hidden=el.dataset.value==='tools');
+      return
+    }
     if(a==='task-open'){state.taskSelected=el.dataset.id;render();$('.task-detail-back')?.focus({preventScroll:true});return}
     if(a==='task-open-page'){
       const target=taskRows().find(t=>t.id===el.dataset.id);
@@ -940,7 +1039,7 @@
   document.addEventListener('pointerdown',event=>{if(state.notchPreview&&state.notchOpen&&!event.target.closest('.notch-anchor'))dismissNotchPopover();if(state.botMenu&&!event.target.closest('.bot-select'))closeBotMenu();if(state.threadMenu&&!event.target.closest('.thread-menu-wrap'))closeThreadMenu()});
   document.addEventListener('input',event=>{if(event.target.id==='question-answer'){state.questionDraft=event.target.value;state.questionChoice='';document.querySelectorAll('[name="inbox-answer"]').forEach(input=>input.checked=false);document.querySelectorAll('.answer-option').forEach(label=>label.classList.remove('selected'));const submit=$('[data-action="submit-inbox-answer"]');if(submit)submit.disabled=!state.questionDraft.trim();return}if(event.target.id==='chat-search'){state.chatSearch=event.target.value;updateChatSearch();return}if(event.target.matches('#composer textarea')){$('#composer .send').disabled=!event.target.value.trim();state.drafts[state.bot+'|'+state.thread]=event.target.value;return}if(event.target.id==='thread-search'){state.search=event.target.value;const position=event.target.selectionStart;render();const next=$('#thread-search');next.focus();next.setSelectionRange(position,position)}});
   document.addEventListener('submit',event=>{if(event.target.id!=='composer')return;event.preventDefault();const input=event.target.elements.message;const value=input.value.trim();if(!value)return;delete state.drafts[state.bot+'|'+state.thread];(state.messages[chatKey()]||=[]).push(value);render();const scroll=$('#chat-scroll');if(scroll)scroll.scrollTop=scroll.scrollHeight});
-  document.addEventListener('keydown',event=>{if(event.isComposing||event.keyCode===229)return;if(state.notchPreview&&event.key==='Escape'){event.preventDefault();if(state.notchOpen){dismissNotchPopover();$('.notch-indicator')?.focus({preventScroll:true})}else closeNotchPreview();return}const dialog=$('#modal-root .modal');const drawer=state.sidebarOpen&&window.matchMedia('(max-width: 720px)').matches?$('#thread-sidebar'):state.panelOpen&&window.matchMedia('(max-width: 980px)').matches?$('#workspace-panel'):null;const trap=(state.notchPreview?$('.notch-demo'):null)||dialog||drawer;if(event.key==='Tab'&&trap){const controls=[...trap.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(element=>element.getClientRects().length>0);if(!controls.length){event.preventDefault();trap.focus();return}const first=controls[0],last=controls[controls.length-1],active=document.activeElement;if(!trap.contains(active)||(event.shiftKey&&active===first)||(!event.shiftKey&&active===last)){event.preventDefault();(event.shiftKey?last:first).focus()}return}if(event.key==='Escape'&&$('#modal-root').innerHTML){closeModal()}else if(event.key==='Escape'&&state.threadMenu){closeThreadMenu();$('[data-action="thread-menu"]')?.focus({preventScroll:true})}else if(event.key==='Escape'&&state.threadSearchOpen){state.threadSearchOpen=false;state.chatSearch='';render();$('[data-action="thread-menu"]')?.focus({preventScroll:true})}else if(event.key==='Escape'&&state.botMenu){closeBotMenu();$('.bot-select > button')?.focus({preventScroll:true})}else if(event.key==='Escape'&&(state.sidebarOpen||(state.panelOpen&&window.matchMedia('(max-width: 980px)').matches))){const wasSidebar=state.sidebarOpen;state.sidebarOpen=false;state.panelOpen=false;render();(wasSidebar?$('.sidebar-toggle'):$('.workspace-toggle'))?.focus({preventScroll:true})}if(event.key==='Enter'&&event.target.id==='chat-search'){event.preventDefault();nextChatMatch()}if(state.threadMenu&&event.target.matches('[role="menuitem"]')&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const items=[...document.querySelectorAll('.thread-actions-pop [role="menuitem"]')];const at=items.indexOf(event.target);const index=event.key==='Home'?0:event.key==='End'?items.length-1:(at+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;items[index]?.focus()}if(event.key==='Enter'&&!event.shiftKey&&event.target.matches('#composer textarea')){event.preventDefault();$('#composer').requestSubmit()}});
+  document.addEventListener('keydown',event=>{if(event.isComposing||event.keyCode===229)return;if(state.notchPreview&&event.key==='Escape'){event.preventDefault();if(state.notchOpen){dismissNotchPopover();$('.notch-indicator')?.focus({preventScroll:true})}else closeNotchPreview();return}const dialog=$('#modal-root .modal');const drawer=state.sidebarOpen&&window.matchMedia('(max-width: 720px)').matches?$('#thread-sidebar'):state.panelOpen&&window.matchMedia('(max-width: 980px)').matches?$('#workspace-panel'):null;const trap=(state.notchPreview?$('.notch-demo'):null)||dialog||drawer;if(event.key==='Tab'&&trap){const controls=[...trap.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])')].filter(element=>element.getClientRects().length>0);if(!controls.length){event.preventDefault();trap.focus();return}const first=controls[0],last=controls[controls.length-1],active=document.activeElement;if(!trap.contains(active)||(event.shiftKey&&active===first)||(!event.shiftKey&&active===last)){event.preventDefault();(event.shiftKey?last:first).focus()}return}if(event.key==='Escape'&&$('#modal-root').innerHTML){closeModal()}else if(event.key==='Escape'&&state.threadMenu){closeThreadMenu();$('[data-action="thread-menu"]')?.focus({preventScroll:true})}else if(event.key==='Escape'&&state.threadSearchOpen){state.threadSearchOpen=false;state.chatSearch='';render();$('[data-action="thread-menu"]')?.focus({preventScroll:true})}else if(event.key==='Escape'&&state.botMenu){closeBotMenu();$('.bot-select > button')?.focus({preventScroll:true})}else if(event.key==='Escape'&&(state.sidebarOpen||(state.panelOpen&&window.matchMedia('(max-width: 980px)').matches))){const wasSidebar=state.sidebarOpen;state.sidebarOpen=false;state.panelOpen=false;render();(wasSidebar?$('.sidebar-toggle'):$('.workspace-toggle'))?.focus({preventScroll:true})}if(event.key==='Enter'&&event.target.id==='chat-search'){event.preventDefault();nextChatMatch()}if(state.threadMenu&&event.target.matches('[role="menuitem"]')&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const items=[...document.querySelectorAll('.thread-actions-pop [role="menuitem"]')];const at=items.indexOf(event.target);const index=event.key==='Home'?0:event.key==='End'?items.length-1:(at+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;items[index]?.focus()}if(event.key==='Enter'&&!event.shiftKey&&event.target.matches('#composer textarea')){event.preventDefault();$('#composer').requestSubmit()}});
   const compactLayout=window.matchMedia('(max-width: 980px)');
   const narrowLayout=window.matchMedia('(max-width: 720px)');
   narrowLayout.addEventListener('change',()=>{

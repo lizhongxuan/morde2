@@ -123,6 +123,8 @@ func registerOpenMausBotTaskRoutes(group *gin.RouterGroup, service OpenMausBotCo
 
 func registerOpenMausBotTaskFeedRoutes(group *gin.RouterGroup, service OpenMausBotTaskFeedService) {
 	group.GET("/bot-tasks", listOpenMausBotTaskFeed(service))
+	timeline, _ := service.(openMausBotTimelineService)
+	group.GET("/bot-tasks/timeline", getOpenMausBotTimeline(timeline))
 }
 
 func listOpenMausBotTaskFeed(service OpenMausBotTaskFeedService) gin.HandlerFunc {
