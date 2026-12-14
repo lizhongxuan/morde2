@@ -22,7 +22,7 @@ import (
 
 var _ app.OpenMausBotResourceOperationStore = (*Store)(nil)
 
-const resourceOperationColumns = `id::text,execution_session_id::text,owner_id,capability_id::text,tool_call_id,runtime_task_id,bot_id,conversation_id,send_id,
+const resourceOperationColumns = `id::text,COALESCE(runtime_operation_id,''),execution_session_id::text,owner_id,capability_id::text,tool_call_id,runtime_task_id,bot_id,conversation_id,send_id,
 host_id,workspace_id,grant_version,action,operation,parameter_digest,parameter_bytes,host_generation,host_instance_id,
 control_version,host_ai_allowed,workspace_binding_version,input_revision,workspace_checkpoint_revision,manifest_sha256,workspace_checkpoint_manifest_sha256,lease_version,lease_expires_at,status,result_digest,result_bytes,created_at,updated_at,cancellation_claim_owner,cancellation_attempts`
 
@@ -59,12 +59,12 @@ func (s *Store) BeginOpenMausBotResourceOperation(ctx context.Context, input app
 	}
 	row := tx.QueryRow(ctx, `INSERT INTO openmausbot_resource_operations
 (execution_session_id,owner_id,capability_id,tool_call_id,runtime_task_id,bot_id,conversation_id,send_id,host_id,workspace_id,grant_version,action,operation,parameter_digest,parameter_bytes,
-host_generation,host_instance_id,control_version,host_ai_allowed,workspace_binding_version,input_revision,workspace_checkpoint_revision,manifest_sha256,workspace_checkpoint_manifest_sha256,lease_version,lease_expires_at,status)
-VALUES($1::uuid,$2,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,clock_timestamp()+$26::interval,'prepared')
+host_generation,host_instance_id,control_version,host_ai_allowed,workspace_binding_version,input_revision,workspace_checkpoint_revision,manifest_sha256,workspace_checkpoint_manifest_sha256,lease_version,lease_expires_at,status,runtime_operation_id)
+VALUES($1::uuid,$2,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,clock_timestamp()+$26::interval,'prepared',$27)
 ON CONFLICT(capability_id,tool_call_id) DO NOTHING RETURNING `+resourceOperationColumns,
 		sessionID, input.Key.OwnerID, input.Key.CapabilityID, input.Key.ToolCallID, canonicalTaskID, input.BotID, input.ConversationID, input.SendID,
 		input.HostID, input.WorkspaceID, input.ExpectedGrantVersion, string(input.Action), input.Operation, digest, len(args),
-		input.Fence.RuntimeGeneration, input.Fence.RuntimeInstanceID, input.Fence.ControlVersion, input.Fence.AIAllowed, input.WorkspaceBindingVersion, input.InputRevision, input.WorkspaceCheckpointRevision, input.ManifestSHA256, input.WorkspaceCheckpointManifestSHA256, sessionLease, input.LeaseDuration.String())
+		input.Fence.RuntimeGeneration, input.Fence.RuntimeInstanceID, input.Fence.ControlVersion, input.Fence.AIAllowed, input.WorkspaceBindingVersion, input.InputRevision, input.WorkspaceCheckpointRevision, input.ManifestSHA256, input.WorkspaceCheckpointManifestSHA256, sessionLease, input.LeaseDuration.String(), input.NewOperationID)
 	value, scanErr := scanOpenMausBotResourceOperationRecord(row)
 	if errors.Is(scanErr, pgx.ErrNoRows) {
 		value, scanErr = scanOpenMausBotResourceOperationRecord(tx.QueryRow(ctx, `SELECT `+resourceOperationColumns+` FROM openmausbot_resource_operations WHERE capability_id=$1::uuid AND tool_call_id=$2 FOR UPDATE`, input.Key.CapabilityID, input.Key.ToolCallID))
@@ -129,7 +129,7 @@ func (s *Store) MarkOpenMausBotResourceOperationDispatched(ctx context.Context, 
 		if err := validateResourceExecutionSession(ctx, tx, v); err != nil {
 			return v, err
 		}
-		if v.Status != task.OperationPrepared || v.LeaseVersion != expectedLease || v.Fence != fence {
+		if !domain.ValidOperationID(v.RuntimeOperationID) || v.Status != task.OperationPrepared || v.LeaseVersion != expectedLease || v.Fence != fence {
 			return v, domain.NewError(domain.CodeConflict, "resource operation lease or Host fence changed")
 		}
 		return scanOpenMausBotResourceOperationRecord(tx.QueryRow(ctx, `UPDATE openmausbot_resource_operations SET status='dispatched',updated_at=clock_timestamp() WHERE id=$1::uuid AND status='prepared' AND lease_version=$2 RETURNING `+resourceOperationColumns, v.OperationID, expectedLease))
@@ -499,6 +499,9 @@ WHERE owner_id=$1 AND capability_id=$2::uuid AND tool_call_id=$3 FOR UPDATE`, ke
 		!task.CanTransitionOperation(value.Status, status) {
 		return app.OpenMausBotResourceOperationRecord{}, domain.NewError(domain.CodeConflict, "revoked resource operation state or claim changed")
 	}
+	if value.Status != task.OperationPrepared && value.Action != app.OpenMausBotResourceRead && !domain.ValidOperationID(value.RuntimeOperationID) {
+		return app.OpenMausBotResourceOperationRecord{}, domain.NewError(domain.CodeConflict, "revoked resource operation has no verifiable Host identity")
+	}
 	if value.Status == task.OperationPrepared && status != task.OperationCancelled {
 		return app.OpenMausBotResourceOperationRecord{}, domain.NewError(domain.CodeConflict, "a prepared resource operation can only be cancelled")
 	}
@@ -568,7 +571,7 @@ func scanOpenMausBotResourceOperationRecord(row resourceOperationScanner) (app.O
 	var cancellationAttempts int32
 	var resultDigest []byte
 	var resultBytes *int32
-	err := row.Scan(&v.OperationID, &v.ExecutionSessionID, &v.Key.OwnerID, &v.Key.CapabilityID, &v.Key.ToolCallID, &v.RuntimeTaskID, &v.BotID, &v.ConversationID, &v.SendID, &v.HostID, &v.WorkspaceID, &v.GrantVersion, &action, &v.Operation, &v.ParameterDigest, &v.ParameterBytes, &v.Fence.RuntimeGeneration, &v.Fence.RuntimeInstanceID, &v.Fence.ControlVersion, &v.Fence.AIAllowed, &v.WorkspaceBindingVersion, &v.InputRevision, &v.WorkspaceCheckpointRevision, &v.ManifestSHA256, &v.WorkspaceCheckpointManifestSHA256, &v.LeaseVersion, &v.LeaseExpiresAt, &status, &resultDigest, &resultBytes, &v.CreatedAt, &v.UpdatedAt, &cancellationClaimOwner, &cancellationAttempts)
+	err := row.Scan(&v.OperationID, &v.RuntimeOperationID, &v.ExecutionSessionID, &v.Key.OwnerID, &v.Key.CapabilityID, &v.Key.ToolCallID, &v.RuntimeTaskID, &v.BotID, &v.ConversationID, &v.SendID, &v.HostID, &v.WorkspaceID, &v.GrantVersion, &action, &v.Operation, &v.ParameterDigest, &v.ParameterBytes, &v.Fence.RuntimeGeneration, &v.Fence.RuntimeInstanceID, &v.Fence.ControlVersion, &v.Fence.AIAllowed, &v.WorkspaceBindingVersion, &v.InputRevision, &v.WorkspaceCheckpointRevision, &v.ManifestSHA256, &v.WorkspaceCheckpointManifestSHA256, &v.LeaseVersion, &v.LeaseExpiresAt, &status, &resultDigest, &resultBytes, &v.CreatedAt, &v.UpdatedAt, &cancellationClaimOwner, &cancellationAttempts)
 	if err != nil {
 		return app.OpenMausBotResourceOperationRecord{}, err
 	}

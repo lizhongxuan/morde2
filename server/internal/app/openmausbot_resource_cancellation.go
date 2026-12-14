@@ -106,6 +106,11 @@ func (r *OpenMausBotResourceCancellationReconciler) reconcileOne(ctx context.Con
 		_, err = r.store.SettleRevokedOpenMausBotResourceOperation(ctx, value.Key, r.workerID, value.LeaseVersion, task.OperationCancelled, metadata)
 		return err == nil, err
 	}
+	// A historical dispatch without its Host ID cannot be reconciled by
+	// passing the ledger UUID or by inventing a new ID.
+	if !domain.ValidOperationID(value.RuntimeOperationID) {
+		return false, domain.NewError(domain.CodeConflict, "stored Host resource operation identity is unavailable")
+	}
 	mapping, ok := resourceCancellationMapping(value)
 	if !ok {
 		return false, domain.NewError(domain.CodeConflict, "stored Host resource operation has no supported runtime contract")
@@ -115,7 +120,7 @@ func (r *OpenMausBotResourceCancellationReconciler) reconcileOne(ctx context.Con
 		return false, err
 	}
 	defer session.Close()
-	current, err := session.GetOperation(ctx, value.RuntimeTaskID, value.OperationID, value.LeaseVersion)
+	current, err := session.GetOperation(ctx, value.RuntimeTaskID, value.RuntimeOperationID, value.LeaseVersion)
 	if err != nil {
 		// A missing Host journal is not proof that the operation never ran.
 		return false, err
@@ -131,7 +136,7 @@ func (r *OpenMausBotResourceCancellationReconciler) reconcileOne(ctx context.Con
 		_, err = r.store.SettleRevokedOpenMausBotResourceOperation(ctx, value.Key, r.workerID, value.LeaseVersion, status, evidence)
 		return err == nil, err
 	}
-	current, err = session.CancelOperation(ctx, value.OperationID)
+	current, err = session.CancelOperation(ctx, value.RuntimeOperationID)
 	if err != nil {
 		// In particular, a not-found response does not settle an uncertain write.
 		return false, err
@@ -163,7 +168,7 @@ func resourceCancellationMapping(value OpenMausBotResourceOperationRecord) (runt
 func resourceCancellationRuntimeResultMatches(result runtimeclient.Operation, value OpenMausBotResourceOperationRecord, mapping runtimeToolMapping) bool {
 	return result.HostID == value.HostID && result.RuntimeGeneration == value.Fence.RuntimeGeneration &&
 		result.RuntimeInstanceID == value.Fence.RuntimeInstanceID && result.ControlVersion == value.Fence.ControlVersion &&
-		result.TaskID == value.RuntimeTaskID && result.OperationID == value.OperationID && result.LeaseVersion == value.LeaseVersion &&
+		result.TaskID == value.RuntimeTaskID && result.OperationID == value.RuntimeOperationID && result.LeaseVersion == value.LeaseVersion &&
 		result.Capability == mapping.capability && result.Action == mapping.action &&
 		result.WorkspaceID == value.WorkspaceID && result.BindingVersion == value.WorkspaceBindingVersion
 }
@@ -202,7 +207,7 @@ func resourceCancellationTerminal(value runtimeclient.Operation, operation OpenM
 func validOpenMausBotCancellationOperation(value OpenMausBotResourceOperationRecord, workerID string) bool {
 	return validOpenMausBotCancellationWorkerID(workerID) && value.CancellationClaimOwner == workerID && value.CancellationAttempts > 0 &&
 		validOpenMausBotResourceToolCallID(value.Key.ToolCallID) && domain.ValidUserID(value.Key.OwnerID) &&
-		domain.ValidServiceInstanceID(value.Key.CapabilityID) && domain.ValidOperationID(value.OperationID) &&
+		domain.ValidServiceInstanceID(value.Key.CapabilityID) && domain.ValidServiceInstanceID(value.OperationID) &&
 		domain.ValidTaskID(value.RuntimeTaskID) && domain.ValidBotProfileID(value.BotID) && domain.ValidConversationID(value.ConversationID) &&
 		validOpenMausBotMessageSendID(value.SendID) && domain.ValidHostID(value.HostID) && domain.ValidWorkspaceID(value.WorkspaceID) &&
 		value.GrantVersion > 0 && value.Action.Valid() && value.LeaseVersion > 0 && value.Fence.RuntimeGeneration > 0 &&

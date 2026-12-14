@@ -128,7 +128,7 @@ func TestOpenMausBotResourceCancellationReconcilerCancelsExactHostOperation(t *t
 		t.Fatalf("Host cancellation did not settle the exact operation: runtime=%+v session=%+v store=%+v", runtime, session, store)
 	}
 	var evidence map[string]any
-	if err := json.Unmarshal(store.evidence[0], &evidence); err != nil || evidence["operation_id"] != value.OperationID || evidence["runtime_status"] != string(runtimeclient.OperationCancelled) {
+	if err := json.Unmarshal(store.evidence[0], &evidence); err != nil || evidence["operation_id"] != value.RuntimeOperationID || evidence["runtime_status"] != string(runtimeclient.OperationCancelled) {
 		t.Fatalf("cancellation receipt evidence = %s err=%v", store.evidence[0], err)
 	}
 }
@@ -194,7 +194,7 @@ func cancellationFixture(status task.OperationStatus, action OpenMausBotResource
 	}
 	return OpenMausBotResourceOperationRecord{
 		Key:                OpenMausBotResourceOperationKey{OwnerID: "u1234567", CapabilityID: "123e4567-e89b-12d3-a456-426614174000", ToolCallID: "call-cancel-test-001"},
-		ExecutionSessionID: "123e4567-e89b-12d3-a456-426614174001", OperationID: "o1234567", RuntimeTaskID: "q1234567",
+		ExecutionSessionID: "123e4567-e89b-12d3-a456-426614174001", OperationID: "123e4567-e89b-12d3-a456-426614174002", RuntimeOperationID: "o1234567", RuntimeTaskID: "q1234567",
 		BotID: "bot_0123456789abcdef0123456789abcdef", ConversationID: "c1234567", SendID: "morde_" + strings.Repeat("a", 64),
 		HostID: "h1234567", WorkspaceID: "w1234567", GrantVersion: 3, Action: action, Operation: operation,
 		Fence:                   AgentHostFence{RuntimeGeneration: 4, RuntimeInstanceID: "123e4567-e89b-12d3-a456-426614174001", ControlVersion: 7, AIAllowed: true},
@@ -207,7 +207,7 @@ func cancellationRuntimeResult(value OpenMausBotResourceOperationRecord, status 
 	return runtimeclient.Operation{
 		HostID: value.HostID, RuntimeGeneration: value.Fence.RuntimeGeneration, RuntimeInstanceID: value.Fence.RuntimeInstanceID,
 		ControlVersion: value.Fence.ControlVersion, TaskID: value.RuntimeTaskID, WorkspaceID: value.WorkspaceID,
-		BindingVersion: value.WorkspaceBindingVersion, OperationID: value.OperationID, LeaseVersion: value.LeaseVersion,
+		BindingVersion: value.WorkspaceBindingVersion, OperationID: value.RuntimeOperationID, LeaseVersion: value.LeaseVersion,
 		Capability: mapping.capability, Action: mapping.action, Status: status,
 	}
 }

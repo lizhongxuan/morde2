@@ -2004,6 +2004,7 @@ type OpenmausbotResourceOperation struct {
 	CancellationClaimExpiresAt        pgtype.Timestamptz `json:"cancellation_claim_expires_at"`
 	CancellationRetryAfter            pgtype.Timestamptz `json:"cancellation_retry_after"`
 	CancellationAttempts              int32              `json:"cancellation_attempts"`
+	RuntimeOperationID                pgtype.Text        `json:"runtime_operation_id"`
 }
 
 type OpenmausbotResourceTurnCapability struct {

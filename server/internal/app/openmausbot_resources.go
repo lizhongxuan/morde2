@@ -68,6 +68,7 @@ type OpenMausBotResourceOperationDenialReason string
 
 const (
 	OpenMausBotResourceDenialTargetUnavailable OpenMausBotResourceOperationDenialReason = "target_unavailable"
+	OpenMausBotResourceDenialRequestRejected   OpenMausBotResourceOperationDenialReason = "request_rejected"
 	OpenMausBotResourceDenialGrantMissing      OpenMausBotResourceOperationDenialReason = "grant_missing"
 	OpenMausBotResourceDenialGrantRejected     OpenMausBotResourceOperationDenialReason = "grant_rejected"
 	OpenMausBotResourceDenialDelegationDenied  OpenMausBotResourceOperationDenialReason = "delegation_denied"
@@ -76,7 +77,7 @@ const (
 func (reason OpenMausBotResourceOperationDenialReason) Valid() bool {
 	switch reason {
 	case OpenMausBotResourceDenialTargetUnavailable, OpenMausBotResourceDenialGrantMissing,
-		OpenMausBotResourceDenialGrantRejected, OpenMausBotResourceDenialDelegationDenied:
+		OpenMausBotResourceDenialGrantRejected, OpenMausBotResourceDenialDelegationDenied, OpenMausBotResourceDenialRequestRejected:
 		return true
 	default:
 		return false
@@ -296,13 +297,21 @@ func (s *OpenMausBotResourceService) AuthorizeOperation(ctx context.Context, tok
 
 func (s *OpenMausBotResourceService) denyOperation(ctx context.Context, capability OpenMausBotResourceCapability,
 	operation OpenMausBotResourceOperation, reason OpenMausBotResourceOperationDenialReason) error {
+	if err := s.recordOperationDenial(ctx, capability, operation, reason); err != nil {
+		return err
+	}
+	return domain.NewError(domain.CodeForbidden, "openmausbot resource action is not authorized")
+}
+
+func (s *OpenMausBotResourceService) recordOperationDenial(ctx context.Context, capability OpenMausBotResourceCapability,
+	operation OpenMausBotResourceOperation, reason OpenMausBotResourceOperationDenialReason) error {
 	if err := s.store.RecordOpenMausBotResourceOperationDenial(ctx, OpenMausBotResourceOperationDenial{
 		OwnerID: capability.OwnerID, BotID: capability.BotID, HostID: operation.HostID,
 		WorkspaceID: operation.WorkspaceID, Permission: operation.Action, Reason: reason,
 	}); err != nil {
 		return domain.NewError(domain.CodeInternal, "resource authorization could not be recorded")
 	}
-	return domain.NewError(domain.CodeForbidden, "openmausbot resource action is not authorized")
+	return nil
 }
 
 func (s *OpenMausBotResourceService) validatePrincipal(principal identity.Principal) error {

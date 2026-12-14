@@ -67,7 +67,7 @@ func (s *openMausBotResourceOperationStoreStub) BeginOpenMausBotResourceOperatio
 	}
 	s.record = OpenMausBotResourceOperationRecord{
 		Key: value.Key, ExecutionSessionID: "123e4567-e89b-12d3-a456-426614174000",
-		OperationID: value.NewOperationID, RuntimeTaskID: value.NewRuntimeTaskID,
+		OperationID: "123e4567-e89b-12d3-a456-426614174001", RuntimeOperationID: value.NewOperationID, RuntimeTaskID: value.NewRuntimeTaskID,
 		BotID: value.BotID, ConversationID: value.ConversationID, SendID: value.SendID,
 		HostID: value.HostID, WorkspaceID: value.WorkspaceID, GrantVersion: value.ExpectedGrantVersion,
 		Action: value.Action, Operation: value.Operation, Fence: value.Fence,
@@ -249,5 +249,66 @@ func TestOpenMausBotResourceToolDirectoryListingOmitsSensitivePathsAndBoundsResu
 	entries, truncated = resourceWorkspaceDirectoryEntries(snapshot, ".")
 	if len(entries) != openMausBotResourceDirectoryMaxItems || !truncated {
 		t.Fatalf("unbounded listing returned %d entries, truncated=%t", len(entries), truncated)
+	}
+}
+
+func TestOpenMausBotResourceReadChecksDigestBeforeLineSelection(t *testing.T) {
+	service, reader, operations, _, token := newOpenMausBotResourceToolExecutionFixture(t, "safe\nline-two")
+	reader.files["docs/notes.md"] = []byte("safe\nreplaced")
+	name := openMausBotResourceToolName(runtimeToolFileRead, openMausBotResourceTestHostID, openMausBotResourceTestWorkspaceID)
+	content, err := service.Execute(context.Background(), token, "call_digest", name,
+		json.RawMessage(`{"path":"docs/notes.md","start_line":1,"end_line":1}`))
+	if domain.CodeOf(err) != domain.CodeWorkspaceUnavailable || content != "" || operations.record.Status != task.OperationFailed {
+		t.Fatalf("unverified read returned %d bytes, err=%v, status=%s", len(content), err, operations.record.Status)
+	}
+}
+
+type mismatchedResourceReceipt struct {
+	*openMausBotResourceOperationStoreStub
+	changeDispatch bool
+}
+
+func (s mismatchedResourceReceipt) MarkOpenMausBotResourceOperationDispatched(ctx context.Context, key OpenMausBotResourceOperationKey, lease int64, fence AgentHostFence) (OpenMausBotResourceOperationRecord, error) {
+	record, err := s.openMausBotResourceOperationStoreStub.MarkOpenMausBotResourceOperationDispatched(ctx, key, lease, fence)
+	if s.changeDispatch {
+		record.LeaseVersion++
+	}
+	return record, err
+}
+
+func (s mismatchedResourceReceipt) SettleOpenMausBotResourceOperation(ctx context.Context, key OpenMausBotResourceOperationKey, lease int64, status task.OperationStatus, metadata json.RawMessage) (OpenMausBotResourceOperationRecord, error) {
+	record, err := s.openMausBotResourceOperationStoreStub.SettleOpenMausBotResourceOperation(ctx, key, lease, status, metadata)
+	record.OperationID = "123e4567-e89b-12d3-a456-426614174002"
+	return record, err
+}
+
+func TestOpenMausBotResourceReadChecksDispatchAndSettlementReceipts(t *testing.T) {
+	for _, changeDispatch := range []bool{true, false} {
+		service, reader, operations, _, token := newOpenMausBotResourceToolExecutionFixture(t, "synthetic")
+		service.operations = mismatchedResourceReceipt{operations, changeDispatch}
+		name := openMausBotResourceToolName(runtimeToolFileRead, openMausBotResourceTestHostID, openMausBotResourceTestWorkspaceID)
+		content, err := service.Execute(context.Background(), token, "call_receipt", name, json.RawMessage(`{"path":"docs/notes.md"}`))
+		if domain.CodeOf(err) != domain.CodeConflict || content != "" || (reader.readPath == "") != changeDispatch {
+			t.Fatalf("changeDispatch=%v returned %d bytes, err=%v, read=%v", changeDispatch, len(content), err, reader.readPath != "")
+		}
+	}
+}
+
+func TestOpenMausBotResourceReadRejectsHardlinksToSensitiveFiles(t *testing.T) {
+	for _, protected := range []string{".env", "private/.env"} {
+		service, reader, operations, _, token := newOpenMausBotResourceToolExecutionFixture(t, "synthetic")
+		alias := reader.snapshot.Files[0]
+		alias.Path = protected
+		if protected < reader.snapshot.Files[0].Path {
+			reader.snapshot.Files[0].HardlinkTo = protected
+		} else {
+			alias.HardlinkTo = reader.snapshot.Files[0].Path
+		}
+		reader.snapshot.Files = append(reader.snapshot.Files, alias)
+		name := openMausBotResourceToolName(runtimeToolFileRead, openMausBotResourceTestHostID, openMausBotResourceTestWorkspaceID)
+		content, err := service.Execute(context.Background(), token, "call_hardlink", name, json.RawMessage(`{"path":"docs/notes.md"}`))
+		if err == nil || content != "" || reader.readPath != "" || operations.record.Status != task.OperationFailed {
+			t.Fatalf("sensitive hardlink alias was read or not rejected: err=%v", err)
+		}
 	}
 }

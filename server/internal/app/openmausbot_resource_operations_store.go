@@ -24,7 +24,8 @@ type OpenMausBotResourceOperationKey struct {
 type OpenMausBotResourceOperationRecord struct {
 	Key                               OpenMausBotResourceOperationKey
 	ExecutionSessionID                string
-	OperationID                       string
+	OperationID                       string // PostgreSQL ledger UUID, never sent to a Host.
+	RuntimeOperationID                string // Operation ID used by the Host runtime. Empty on pre-migration rows.
 	RuntimeTaskID                     string
 	BotID                             string
 	ConversationID                    string

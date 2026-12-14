@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -77,9 +78,8 @@ func (s *OpenMausBotResourceToolExecutionService) Execute(ctx context.Context, t
 	if err != nil || capability.Scope != OpenMausBotResourceCapabilityScope {
 		return "", domain.NewError(domain.CodeForbidden, "OpenMausBot resource action is not authorized")
 	}
-	grant, err := s.resources.AuthorizeOperation(ctx, token, OpenMausBotResourceOperation{
-		HostID: hostID, WorkspaceID: workspaceID, Action: OpenMausBotResourceRead,
-	})
+	operation := OpenMausBotResourceOperation{HostID: hostID, WorkspaceID: workspaceID, Action: OpenMausBotResourceRead}
+	grant, err := s.resources.AuthorizeOperation(ctx, token, operation)
 	if err != nil || grant.Version <= 0 || grant.OwnerID != capability.OwnerID || grant.BotID != capability.BotID ||
 		grant.HostID != hostID || grant.WorkspaceID != workspaceID || grant.RevokedAt != nil ||
 		!hasOpenMausBotResourcePermission(grant.Permissions, OpenMausBotResourceRead) {
@@ -87,14 +87,23 @@ func (s *OpenMausBotResourceToolExecutionService) Execute(ctx context.Context, t
 	}
 	normalizedArguments, parsed, err := normalizeOpenMausBotResourceToolArguments(mapping, workspaceID, arguments)
 	if err != nil {
+		if domain.CodeOf(err) == domain.CodeForbidden {
+			return "", s.resources.denyOperation(ctx, capability, operation, OpenMausBotResourceDenialRequestRejected)
+		}
 		return "", err
 	}
 	fence, err := s.fences.ReadTaskFence(ctx, capability.OwnerID, hostID)
 	if err != nil || !validOpenMausBotResourceFence(fence) {
+		if err := s.resources.recordOperationDenial(ctx, capability, operation, OpenMausBotResourceDenialTargetUnavailable); err != nil {
+			return "", err
+		}
 		return "", domain.NewError(domain.CodeHostNotReady, "OpenMausBot resource Host is unavailable")
 	}
 	snapshot, err := s.workspaces.ReadOpenMausBotResourceWorkspaceSnapshot(ctx, capability.OwnerID, hostID, workspaceID)
 	if err != nil || !validOpenMausBotResourceSnapshot(snapshot) {
+		if err := s.resources.recordOperationDenial(ctx, capability, operation, OpenMausBotResourceDenialTargetUnavailable); err != nil {
+			return "", err
+		}
 		return "", domain.NewError(domain.CodeWorkspaceUnavailable, "OpenMausBot resource Workspace is unavailable")
 	}
 
@@ -117,14 +126,20 @@ func (s *OpenMausBotResourceToolExecutionService) Execute(ctx context.Context, t
 		ManifestSHA256: snapshot.ManifestSHA256, WorkspaceCheckpointManifestSHA256: snapshot.ManifestSHA256,
 		LeaseDuration: openMausBotResourceToolExecutionLease,
 	})
-	if err != nil || !validOpenMausBotResourceOperationRecord(record, key, capability, grant, hostID, workspaceID, mapping, normalizedArguments, fence, snapshot) {
+	validRecord := func(value OpenMausBotResourceOperationRecord) bool {
+		return validOpenMausBotResourceOperationRecord(value, key, capability, grant, hostID, workspaceID, mapping, normalizedArguments, fence, snapshot) &&
+			value.OperationID == record.OperationID && value.RuntimeOperationID == record.RuntimeOperationID && value.RuntimeTaskID == record.RuntimeTaskID &&
+			value.ExecutionSessionID == record.ExecutionSessionID && value.LeaseVersion == record.LeaseVersion
+	}
+	if err != nil || !validRecord(record) {
 		return "", domain.NewError(domain.CodeConflict, "OpenMausBot resource operation could not be admitted")
 	}
 	if record.Status == task.OperationPrepared {
-		record, err = s.operations.MarkOpenMausBotResourceOperationDispatched(ctx, key, record.LeaseVersion, fence)
-		if err != nil || record.Status != task.OperationDispatched {
+		dispatched, err := s.operations.MarkOpenMausBotResourceOperationDispatched(ctx, key, record.LeaseVersion, fence)
+		if err != nil || dispatched.Status != task.OperationDispatched || !validRecord(dispatched) {
 			return "", domain.NewError(domain.CodeConflict, "OpenMausBot resource operation could not be admitted")
 		}
+		record = dispatched
 	}
 	if record.Status != task.OperationDispatched && record.Status != task.OperationSucceeded {
 		return "", domain.NewError(domain.CodeConflict, "OpenMausBot resource operation requires reconciliation")
@@ -148,7 +163,8 @@ func (s *OpenMausBotResourceToolExecutionService) Execute(ctx context.Context, t
 			Kind  string `json:"kind"`
 			Bytes int    `json:"bytes"`
 		}{Kind: mapping.name, Bytes: resultBytes})
-		if _, err := s.operations.SettleOpenMausBotResourceOperation(ctx, key, record.LeaseVersion, task.OperationSucceeded, metadata); err != nil {
+		settled, err := s.operations.SettleOpenMausBotResourceOperation(ctx, key, record.LeaseVersion, task.OperationSucceeded, metadata)
+		if err != nil || settled.Status != task.OperationSucceeded || !validRecord(settled) {
 			return "", domain.NewError(domain.CodeConflict, "OpenMausBot resource result could not be recorded")
 		}
 	}
@@ -168,9 +184,15 @@ func (s *OpenMausBotResourceToolExecutionService) readToolResult(ctx context.Con
 			WorkspaceFileOperationPathIsSensitive(filePath) {
 			return "", 0, domain.NewError(domain.CodeForbidden, "workspace file is unavailable")
 		}
-		file, content, err := s.workspaces.ReadOpenMausBotResourceWorkspaceFile(ctx, ownerID, hostID, workspaceID,
+		actual, content, err := s.workspaces.ReadOpenMausBotResourceWorkspaceFile(ctx, ownerID, hostID, workspaceID,
 			snapshot.Revision, filePath, openMausBotResourceFileReadMaxBytes)
-		if err != nil || file.Path != filePath || file.Kind == workspace.FileKindSymlink || int64(len(content)) != file.SizeBytes || !utf8.Valid(content) {
+		// Pin the complete file to the authorized manifest before selecting lines.
+		if err != nil || actual.Path != file.Path || workspace.CanonicalFileKind(actual.Kind) != workspace.FileKindRegular ||
+			actual.SHA256 != file.SHA256 || actual.SizeBytes != file.SizeBytes || int64(len(content)) != file.SizeBytes || !utf8.Valid(content) {
+			return "", 0, domain.NewError(domain.CodeWorkspaceUnavailable, "workspace file is unavailable")
+		}
+		digest := sha256.Sum256(content)
+		if hex.EncodeToString(digest[:]) != file.SHA256 {
 			return "", 0, domain.NewError(domain.CodeWorkspaceUnavailable, "workspace file is unavailable")
 		}
 		content = selectResourceFileLines(content, rawIntArgument(arguments, "start_line"), rawIntArgument(arguments, "end_line"))
@@ -386,7 +408,8 @@ func validOpenMausBotResourceSnapshot(value OpenMausBotResourceWorkspaceSnapshot
 func validOpenMausBotResourceOperationRecord(value OpenMausBotResourceOperationRecord, key OpenMausBotResourceOperationKey,
 	capability OpenMausBotResourceCapability, grant OpenMausBotResourceGrant, hostID, workspaceID string, mapping runtimeToolMapping,
 	arguments json.RawMessage, fence AgentHostFence, snapshot OpenMausBotResourceWorkspaceSnapshot) bool {
-	return value.Key == key && domain.ValidServiceInstanceID(value.ExecutionSessionID) && domain.ValidOperationID(value.OperationID) && domain.ValidTaskID(value.RuntimeTaskID) &&
+	return value.Key == key && domain.ValidServiceInstanceID(value.ExecutionSessionID) && domain.ValidServiceInstanceID(value.OperationID) &&
+		domain.ValidOperationID(value.RuntimeOperationID) && domain.ValidTaskID(value.RuntimeTaskID) &&
 		value.BotID == capability.BotID && value.ConversationID == capability.ConversationID && value.SendID == capability.SendID &&
 		value.HostID == hostID && value.WorkspaceID == workspaceID && value.GrantVersion == grant.Version && value.Action == OpenMausBotResourceRead &&
 		value.Operation == mapping.name && value.Fence == fence && value.WorkspaceBindingVersion == snapshot.BindingVersion &&
@@ -422,9 +445,25 @@ func validResourceDirectoryPath(value string) bool {
 
 func resourceWorkspaceFile(files []workspace.File, filePath string) (workspace.File, bool) {
 	for _, file := range files {
-		if file.Path == filePath && !WorkspaceFileOperationPathIsSensitive(file.Path) {
-			return file, true
+		if file.Path != filePath || WorkspaceFileOperationPathIsSensitive(file.Path) {
+			continue
 		}
+		// A harmless-looking name may share an inode with a protected path.
+		// Check the whole link group, including aliases of the anchor itself.
+		anchor := file.Path
+		if file.HardlinkTo != "" {
+			anchor = file.HardlinkTo
+		}
+		found := false
+		for _, entry := range files {
+			if entry.Path == anchor && entry.HardlinkTo == "" && entry.SHA256 == file.SHA256 {
+				found = true
+			}
+			if (entry.Path == anchor || entry.HardlinkTo == anchor) && WorkspaceFileOperationPathIsSensitive(entry.Path) {
+				return workspace.File{}, false
+			}
+		}
+		return file, found
 	}
 	return workspace.File{}, false
 }

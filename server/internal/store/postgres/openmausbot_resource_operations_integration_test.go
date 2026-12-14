@@ -16,16 +16,14 @@ import (
 	"morde/server/internal/domain/task"
 )
 
-func TestPostgresOpenMausBotResourceOperationLedgerFencesAndNeverReplaysUnknown(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	store, pool := newTemporaryStore(t)
-	owner, botID, conversationID := createOpenMausBotMessageFixture(t, store)
+func issueResourceTestCapability(t *testing.T, ctx context.Context, store *Store, ownerID, botID, conversationID string) (
+	*app.OpenMausBotResourceCapabilityService, string, app.OpenMausBotResourceCapability) {
+	t.Helper()
 	const thread = "thread_message_test_0001"
 	const clientID = "resource-ledger-message-001"
-	sendID := openMausBotMessageSendID(owner.ID, botID, conversationID, clientID)
+	sendID := openMausBotMessageSendID(ownerID, botID, conversationID, clientID)
 	hash := openMausBotMessageRequestHash(clientID, "resource-ledger-idem-001", "synthetic")
-	delivery, _, err := store.ReserveOpenMausBotMessage(ctx, owner.ID, botID, conversationID, clientID, "resource-ledger-idem-001", sendID, "synthetic", hash)
+	delivery, _, err := store.ReserveOpenMausBotMessage(ctx, ownerID, botID, conversationID, clientID, "resource-ledger-idem-001", sendID, "synthetic", hash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +31,7 @@ func TestPostgresOpenMausBotResourceOperationLedgerFencesAndNeverReplaysUnknown(
 	if err != nil {
 		t.Fatal(err)
 	}
-	modelToken, err := modelService.Issue(ctx, owner.ID, botID, botID, conversationID, thread, sendID)
+	modelToken, err := modelService.Issue(ctx, ownerID, botID, botID, conversationID, thread, sendID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +50,16 @@ func TestPostgresOpenMausBotResourceOperationLedgerFencesAndNeverReplaysUnknown(
 	if err != nil {
 		t.Fatal(err)
 	}
+	return resourceService, resourceToken, resource
+}
+
+func TestPostgresOpenMausBotResourceOperationLedgerFencesAndNeverReplaysUnknown(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	store, pool := newTemporaryStore(t)
+	owner, botID, conversationID := createOpenMausBotMessageFixture(t, store)
+	resourceService, resourceToken, resource := issueResourceTestCapability(t, ctx, store, owner.ID, botID, conversationID)
+	sendID := resource.SendID
 	permissions := []string{"read", "write", "terminal"}
 	if _, err := pool.Exec(ctx, `INSERT INTO openmausbot_resource_grants(owner_id,bot_id,host_id,workspace_id,permissions,version) VALUES($1,$2,'h1234567','w1234567',$3,1)`, owner.ID, botID, permissions); err != nil {
 		t.Fatal(err)
