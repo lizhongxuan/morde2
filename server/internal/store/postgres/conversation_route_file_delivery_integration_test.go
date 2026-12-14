@@ -183,6 +183,11 @@ VALUES ('p1234567',$1,'project route test','http://127.0.0.1','test',decode(repe
 
 func (f projectRouteWorkspaceFixture) receive(t *testing.T, clientID string, contextDigest []byte) app.ConversationRouteClaim {
 	t.Helper()
+	return f.receiveVersion(t, clientID, contextDigest, app.ConversationRouteExecutionVersionMainAgent)
+}
+
+func (f projectRouteWorkspaceFixture) receiveVersion(t *testing.T, clientID string, contextDigest []byte, version int16) app.ConversationRouteClaim {
+	t.Helper()
 	ctx := context.Background()
 	token, err := f.attachment.store.GetTokenByID(ctx, f.attachment.member.TokenID)
 	if err != nil {
@@ -201,6 +206,9 @@ func (f projectRouteWorkspaceFixture) receive(t *testing.T, clientID string, con
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if version == 1 {
+		useLegacyRouteDecisionFixture(t, f.attachment.store, message.ID)
 	}
 	claim, found, err := f.attachment.store.ClaimConversationRoute(ctx, "project-route-workspace-test", time.Minute)
 	if err != nil || !found || claim.Message.ID != message.ID {
@@ -225,7 +233,7 @@ func TestConversationRouteProjectRequiredBindsAuthorizedWorkspaceInputSnapshot(t
 			if staleDigest {
 				clientID = "project-route-workspace-stale-digest"
 			}
-			claim := fixture.receive(t, clientID, digest)
+			claim := fixture.receiveVersion(t, clientID, digest, 1)
 			snapshot, err := fixture.attachment.store.LoadConversationRouteSnapshot(context.Background(), claim)
 			if err != nil {
 				t.Fatal(err)
@@ -282,7 +290,7 @@ FROM tasks t JOIN conversation_messages m ON m.task_id=t.id WHERE m.id=$1`, clai
 
 func TestConversationRouteProjectUnclearRetainsAuthorizedWorkspaceInputSnapshot(t *testing.T) {
 	fixture := newProjectRouteWorkspaceFixture(t)
-	claim := fixture.receive(t, "project-route-workspace-unclear", fixture.digest)
+	claim := fixture.receiveVersion(t, "project-route-workspace-unclear", fixture.digest, 1)
 	snapshot, err := fixture.attachment.store.LoadConversationRouteSnapshot(context.Background(), claim)
 	if err != nil {
 		t.Fatal(err)
@@ -771,7 +779,7 @@ func TestProjectDeferredWorkspacePreservesAcceptedReceiptScope(t *testing.T) {
 			if tc == "stale-manifest" {
 				receiptDigest = bytes.Repeat([]byte{0x31}, sha256.Size)
 			}
-			claim := f.receive(t, "project-deferred-receipt-fixture", receiptDigest)
+			claim := f.receiveVersion(t, "project-deferred-receipt-fixture", receiptDigest, 1)
 			snapshot, err := s.LoadConversationRouteSnapshot(ctx, claim)
 			if err != nil {
 				t.Fatal(err)

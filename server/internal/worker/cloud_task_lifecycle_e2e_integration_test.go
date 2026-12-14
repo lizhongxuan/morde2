@@ -329,8 +329,9 @@ func TestCloudTaskSurvivesClientDisconnectAndPublishesItsPrivateWorkspaceView(t 
 	}
 	routeClassifier := &f01ConversationRouteClassifier{}
 	routeActions := &f01ObservedConversationRouteActions{ConversationRouteActions: store}
+	classifierQueue := &classifierFixtureQueue{ConversationRouteQueue: store}
 	routeWorker, err := NewConversationRouteWorker(ConversationRouteWorkerOptions{
-		Queue: store, Actions: routeActions, Models: routeClassifier, WorkerID: "f01-e2e-route-worker",
+		Queue: classifierQueue, Actions: routeActions, Models: routeClassifier, WorkerID: "f01-e2e-route-worker",
 		LeaseDuration: time.Minute, PollInterval: 5 * time.Millisecond, MaxConcurrent: 1, Logger: zap.NewNop(),
 	})
 	if err != nil {
@@ -354,6 +355,8 @@ func TestCloudTaskSurvivesClientDisconnectAndPublishesItsPrivateWorkspaceView(t 
 			}
 		}
 	}()
+	releaseFirst := classifierQueue.holdClaims()
+	defer releaseFirst()
 	postCtx, cancelPost := context.WithCancel(ctx)
 	postBody, err := json.Marshal(map[string]any{
 		"client_message_id": "f01-cloud-lifecycle-e2e-001", "host_id": hostValue.ID, "workspace_id": workspaceValue.ID,
@@ -400,6 +403,8 @@ func TestCloudTaskSurvivesClientDisconnectAndPublishesItsPrivateWorkspaceView(t 
 		submission.Message.RoutingStatus != "pending" || submission.Message.DeliveryStatus != "pending" || submission.Replayed {
 		t.Fatalf("K1 POST /api/conversations/{id}/messages receipt = status %d, response %#v", postResponse.StatusCode, submission)
 	}
+	prepareClassifierReceipt(t, ctx, pool, submission.Message.ID)
+	releaseFirst()
 	var routedTaskID string
 	if err := waitF01(t, ctx, func() (bool, error) {
 		message, found, err := store.FindConversationMessageByClientID(ctx, owner.ID, "", createdConversation.ID,
@@ -583,7 +588,7 @@ func TestCloudTaskSurvivesClientDisconnectAndPublishesItsPrivateWorkspaceView(t 
 		if bindErr != nil {
 			return false, fmt.Errorf("deferred target binding failed: %w", bindErr)
 		}
-		current, err := store.GetTask(ctx, acceptedTaskID, owner.ID)
+		current, err := pollTaskDetails(ctx, store, acceptedTaskID, owner.ID)
 		if err != nil {
 			return false, err
 		}
@@ -711,7 +716,7 @@ func TestCloudTaskSurvivesClientDisconnectAndPublishesItsPrivateWorkspaceView(t 
 		t.Fatalf("approved Host Workspace command ran %d times, want exactly once", approvalCommand.calls.Load())
 	}
 	if err := waitF01(t, ctx, func() (bool, error) {
-		current, err := store.GetTask(ctx, acceptedTaskID, owner.ID)
+		current, err := pollTaskDetails(ctx, store, acceptedTaskID, owner.ID)
 		return err == nil && current.Task.Status == task.StatusCompleted, err
 	}, executionErrors, nil); err != nil {
 		diagnosticCtx, cancelDiagnostic := context.WithTimeout(context.Background(), 5*time.Second)
@@ -747,7 +752,7 @@ func TestCloudTaskSurvivesClientDisconnectAndPublishesItsPrivateWorkspaceView(t 
 	}, liveErrors, liveReceipts); err != nil {
 		t.Fatal(err)
 	}
-	details, err = store.GetTask(ctx, acceptedTaskID, owner.ID)
+	details, err = pollTaskDetails(ctx, store, acceptedTaskID, owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -840,6 +845,8 @@ WHERE task_id=$1 AND owner_id=$2 ORDER BY agent_generation DESC LIMIT 1`, accept
 	if err != nil {
 		t.Fatal(err)
 	}
+	releaseSecond := classifierQueue.holdClaims()
+	defer releaseSecond()
 	backgroundPost, err := http.NewRequest(http.MethodPost,
 		portal.URL+"/api/conversations/"+createdConversation.ID+"/messages", bytes.NewReader(backgroundRequest))
 	if err != nil {
@@ -874,6 +881,8 @@ WHERE task_id=$1 AND owner_id=$2 ORDER BY agent_generation DESC LIMIT 1`, accept
 		backgroundSubmission.Message.RoutingStatus != "pending" || backgroundSubmission.Message.TaskID != "" || backgroundSubmission.Replayed {
 		t.Fatalf("background K1 message receipt = status %d, response %#v", backgroundResponse.StatusCode, backgroundSubmission)
 	}
+	prepareClassifierReceipt(t, ctx, pool, backgroundSubmission.Message.ID)
+	releaseSecond()
 	var backgroundTaskID string
 	if err := waitF01(t, ctx, func() (bool, error) {
 		message, found, err := store.FindConversationMessageByClientID(ctx, owner.ID, "", createdConversation.ID,
@@ -902,7 +911,7 @@ WHERE task_id=$1 AND owner_id=$2 ORDER BY agent_generation DESC LIMIT 1`, accept
 	childWaitCtx, cancelChildWait := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelChildWait()
 	if err := waitF01(t, childWaitCtx, func() (bool, error) {
-		current, err := store.GetTask(ctx, backgroundAccepted.Task.ID, owner.ID)
+		current, err := pollTaskDetails(childWaitCtx, store, backgroundAccepted.Task.ID, owner.ID)
 		return err == nil && current.Task.Status == task.StatusCompleted, err
 	}, executionErrors, nil); err != nil {
 		diagnosticCtx, cancelDiagnostic := context.WithTimeout(context.Background(), 5*time.Second)
@@ -922,7 +931,7 @@ WHERE task_id=$1 AND owner_id=$2 ORDER BY agent_generation DESC LIMIT 1`, accept
 	}, liveErrors, liveReceipts); err != nil {
 		t.Fatalf("Host did not apply the background Task's published Workspace revision: %v", err)
 	}
-	backgroundDetails, err := store.GetTask(ctx, backgroundAccepted.Task.ID, owner.ID)
+	backgroundDetails, err := pollTaskDetails(ctx, store, backgroundAccepted.Task.ID, owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

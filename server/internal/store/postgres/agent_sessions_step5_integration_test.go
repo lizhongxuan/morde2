@@ -184,10 +184,10 @@ func TestPostgresAgentSessionDisplayNameMigrationBackfillsExistingChildren(t *te
 		t.Fatal(err)
 	}
 	defer closeProvider()
-	if _, err := provider.DownTo(ctx, 288); err != nil {
+	if _, err := provider.ApplyVersion(ctx, 289, false); err != nil {
 		t.Fatalf("restore schema before task Agent display names: %v", err)
 	}
-	if _, err := provider.UpTo(ctx, 289); err != nil {
+	if _, err := provider.ApplyVersion(ctx, 289, true); err != nil {
 		t.Fatalf("backfill task Agent display names: %v", err)
 	}
 

@@ -155,11 +155,17 @@ func TestPostgresTaskModelRecoveryPersistsAndConsumesOneStableAttempt(t *testing
 		t.Fatal(err)
 	}
 	defer closeMigrations()
-	if _, err := migrations.DownTo(ctx, 305); err != nil {
-		t.Fatalf("restore the schema of a legacy single-attempt installation: %v", err)
+	// Restore just the recovery schedule's 00305 schema. Later, unrelated
+	// migrations protect the dispatch evidence of this running Task.
+	for _, version := range []int64{307, 306} {
+		if _, err := migrations.ApplyVersion(ctx, version, false); err != nil {
+			t.Fatalf("restore single-attempt schedule at migration %d: %v", version, err)
+		}
 	}
-	if _, err := migrations.Up(ctx); err != nil {
-		t.Fatalf("upgrade the existing single recovery schedule: %v", err)
+	for _, version := range []int64{306, 307} {
+		if _, err := migrations.ApplyVersion(ctx, version, true); err != nil {
+			t.Fatalf("upgrade existing recovery schedule at migration %d: %v", version, err)
+		}
 	}
 	var status, reason string
 	var leaseOwner string

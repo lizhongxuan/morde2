@@ -47,6 +47,9 @@ func TestConversationRouteAssociationMigrationPreservesLegacyRowsAndEvidence(t *
 	root := accept(owner.ID, mustID(t, domain.NewMessageID), "route-association-root-001", conversationID)
 	otherConversation := accept(owner.ID, mustID(t, domain.NewMessageID), "route-association-other-001", otherConversationID)
 	otherActor := accept(other.ID, mustID(t, domain.NewMessageID), "route-association-actor-001", otherActorConversationID)
+	for _, message := range []conversation.Message{root, otherConversation, otherActor} {
+		useLegacyRouteDecisionFixture(t, store, message.ID)
+	}
 	modelID := mustID(t, domain.NewModelConnectionID)
 	callID := "route-migration-call-001"
 	callDigest := sha256.Sum256([]byte("legacy route call"))

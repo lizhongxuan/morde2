@@ -133,8 +133,12 @@ func TestConversationMessagesProjectCommittedPrivacyFenceBeforeTaskRowUpdates(t 
 	messageID := insertPrivacyTaskMessage(t, f, blocked.ID, f.ownerID, "fence private answer", true)
 	independent := f.createTask(t, f.ownerID, "independent objective")
 	independentID := insertPrivacyTaskMessage(t, f, independent.ID, f.ownerID, "independent answer", true)
-	if _, err := f.store.pool.Exec(ctx, `INSERT INTO task_events(task_id,sequence,event_type,payload)
-VALUES($1,1,'task.created',jsonb_build_object('conversation_context',jsonb_build_object('message_ids',jsonb_build_array($2::text))))`,
+	if _, err := f.store.pool.Exec(ctx, `WITH advanced AS (
+ UPDATE tasks SET event_seq=event_seq+1 WHERE id=$1 RETURNING id,event_seq
+)
+INSERT INTO task_events(task_id,sequence,event_type,payload)
+SELECT id,event_seq,'task.created',jsonb_build_object('conversation_context',jsonb_build_object('message_ids',jsonb_build_array($2::text)))
+FROM advanced`,
 		blocked.ID, blocked.UserMessageID); err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +178,12 @@ func TestConversationPrivacyReadFailsClosedDuringConcurrentRevocation(t *testing
 	ctx := context.Background()
 	value := f.createTask(t, f.ownerID, "race objective")
 	messageID := insertPrivacyTaskMessage(t, f, value.ID, f.ownerID, "race private answer", true)
-	if _, err := f.store.pool.Exec(ctx, `INSERT INTO task_events(task_id,sequence,event_type,payload)
-VALUES($1,1,'task.created',jsonb_build_object('conversation_context',jsonb_build_object('message_ids',jsonb_build_array($2::text))))`,
+	if _, err := f.store.pool.Exec(ctx, `WITH advanced AS (
+ UPDATE tasks SET event_seq=event_seq+1 WHERE id=$1 RETURNING id,event_seq
+)
+INSERT INTO task_events(task_id,sequence,event_type,payload)
+SELECT id,event_seq,'task.created',jsonb_build_object('conversation_context',jsonb_build_object('message_ids',jsonb_build_array($2::text)))
+FROM advanced`,
 		value.ID, value.UserMessageID); err != nil {
 		t.Fatal(err)
 	}

@@ -823,23 +823,16 @@ context_window_tokens=32768,context_window_override_tokens=32768,context_window_
 		}
 		return message
 	}
-	useLegacyRouteHandler := func(message conversation.Message) {
-		t.Helper()
-		if _, err := store.pool.Exec(ctx, `UPDATE conversation_message_routes SET execution_version=1 WHERE message_id=$1 AND state='pending'`,
-			message.ID); err != nil {
-			t.Fatalf("prepare route-model fixture on the legacy handler: %v", err)
-		}
-	}
 	for index, priorContent := range priorContents {
 		prior := accept(priorContent, fmt.Sprintf("route-prior-%03d", index))
-		useLegacyRouteHandler(prior)
+		useLegacyRouteDecisionFixture(t, store, prior.ID)
 		claimed, found, err := store.ClaimConversationRoute(ctx, "route-prior-worker", time.Minute)
 		if err != nil || !found || claimed.Message.ID != prior.ID {
 			t.Fatalf("claim prior route: message=%s found=%t err=%v", claimed.Message.ID, found, err)
 		}
 	}
 	message := accept(content, "route-client-message-01")
-	useLegacyRouteHandler(message)
+	useLegacyRouteDecisionFixture(t, store, message.ID)
 	claim, ok, err := store.ClaimConversationRoute(ctx, "route-worker-1", time.Minute)
 	if err != nil || !ok || claim.Message.ID != message.ID {
 		t.Fatalf("claim route: message=%s found=%t err=%v", claim.Message.ID, ok, err)
@@ -1335,6 +1328,7 @@ func TestConversationRouteRetryAttemptsMigrationKeepsUnknownEvidence(t *testing.
 		t.Fatalf("restore current schema before exercising the route worker: %v", err)
 	}
 	messageID := claim.Message.ID
+	expireMigratedClassifierLease(t, store, claim)
 	recovered, found, err := store.ClaimConversationRoute(ctx, "route-unknown-migration-recovery", time.Minute)
 	if err != nil || !found || recovered.Message.ID != messageID {
 		t.Fatalf("reclaim route after execution-version migration: found=%t err=%v", found, err)

@@ -98,8 +98,9 @@ func TestT15RoutedFollowupReadsExactPublishedTaskActivity(t *testing.T) {
 	}
 
 	routeModel := &t15FollowupRouteModel{}
+	classifierQueue := &classifierFixtureQueue{ConversationRouteQueue: store}
 	routeWorker, err := NewConversationRouteWorker(ConversationRouteWorkerOptions{
-		Queue: store, Actions: store, Models: routeModel, WorkerID: "t15-followup-route-worker",
+		Queue: classifierQueue, Actions: store, Models: routeModel, WorkerID: "t15-followup-route-worker",
 		LeaseDuration: time.Minute, PollInterval: 5 * time.Millisecond, MaxConcurrent: 1, Logger: zap.NewNop(),
 	})
 	if err != nil {
@@ -112,6 +113,8 @@ func TestT15RoutedFollowupReadsExactPublishedTaskActivity(t *testing.T) {
 	}
 	resultReviewDone := t15StartWorker(t, "ConversationResultReviewWorker", resultReviewWorker.Run)
 
+	releasePrior := classifierQueue.holdClaims()
+	defer releasePrior()
 	priorMessage, replayed, err := tasks.AcceptConversationMessage(ctx, principal, conversationValue.ID,
 		app.AcceptConversationMessageCommand{
 			ServiceInstanceID: serviceInstanceID, ClientMessageID: t15PriorClientMessageID,
@@ -121,6 +124,8 @@ func TestT15RoutedFollowupReadsExactPublishedTaskActivity(t *testing.T) {
 	if err != nil || replayed || priorMessage.ID == "" {
 		t.Fatalf("accept prior conversation message: replayed=%t err=%v", replayed, err)
 	}
+	prepareClassifierReceipt(t, ctx, pool, priorMessage.ID)
+	releasePrior()
 	var priorTaskID string
 	if err := waitF01(t, ctx, func() (bool, error) {
 		message, found, err := store.FindConversationMessageByClientID(ctx, owner.ID, "", conversationValue.ID,
@@ -249,6 +254,8 @@ WHERE conversation_id=$1 AND role='assistant' AND strpos(content,$2)>0`, convers
 		t.Fatalf("ordinary result delivery read task activity: %v", reads)
 	}
 
+	releaseFollowup := classifierQueue.holdClaims()
+	defer releaseFollowup()
 	followupMessage, replayed, err := tasks.AcceptConversationMessage(ctx, principal, conversationValue.ID,
 		app.AcceptConversationMessageCommand{
 			ServiceInstanceID: serviceInstanceID, ClientMessageID: t15FollowupClientMessageID,
@@ -259,6 +266,8 @@ WHERE conversation_id=$1 AND role='assistant' AND strpos(content,$2)>0`, convers
 	if err != nil || replayed || followupMessage.ID == "" {
 		t.Fatalf("accept exact-task follow-up: replayed=%t err=%v", replayed, err)
 	}
+	prepareClassifierReceipt(t, ctx, pool, followupMessage.ID)
+	releaseFollowup()
 	var followupTaskID string
 	if err := waitF01(t, ctx, func() (bool, error) {
 		message, found, err := store.FindConversationMessageByClientID(ctx, owner.ID, "", conversationValue.ID,
@@ -318,7 +327,7 @@ WHERE conversation_id=$1 AND role='assistant' AND strpos(content,$2)>0`, convers
 	}
 	taskDone := t15StartWorker(t, "TaskWorker", taskWorker.Run)
 	if err := waitF01(t, ctx, func() (bool, error) {
-		details, err := store.GetTask(ctx, followupTaskID, owner.ID)
+		details, err := pollTaskDetails(ctx, store, followupTaskID, owner.ID)
 		if err != nil {
 			return false, err
 		}

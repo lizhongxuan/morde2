@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -316,21 +317,9 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 			{ID: "next", Title: "Use report", Status: task.PlanStepPending, DependsOn: []string{"write"}},
 		}}
 	current := commitTaskPlanForStepBinding(t, fixture, plan, "artifact-evidence-plan")
-	call, operation := taskPlanStepOperationFixture(t, fixture, current, "artifact-write", "terminal_exec",
-		taskPlanStepTestDigest("write report"))
-	operation.WorkspaceID, operation.BindingVersion = workspaceID, binding.BindingVersion
-	operation.InputRevision, operation.WorkspaceCheckpointRevision = current.InputRevision, current.WorkspaceCheckpointRevision
-	if _, _, err := fixture.route.store.CreateOperation(ctx, operation, current.Lease.Owner); err != nil {
-		t.Fatal(err)
-	}
-	stepID := commitToolCallStepForPlanBindingWithStatus(t, fixture, current, call, "artifact-write-start", task.StepRunning, "")
-	if _, err := fixture.route.store.UpdateOperation(ctx, taskPlanOperationUpdate(current, fixture.host, operation, 1, "write", task.OperationDispatched)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.route.store.UpdateOperation(ctx, taskPlanOperationUpdate(current, fixture.host, operation, 0, "", task.OperationSucceeded)); err != nil {
-		t.Fatal(err)
-	}
-	commitToolCallStepForPlanBindingWithStatus(t, fixture, current, call, "artifact-write-end", task.StepSucceeded, stepID)
+	child := delegateSettlementNode(t, fixture, current, "write", "terminal_exec")
+	_, stepID := child.execute(t, "artifact-write", binding.BindingVersion, task.OperationSucceeded)
+	child.complete(t)
 	artifact := addArtifactProof(task.Artifact{ID: mustID(t, domain.NewArtifactID), TaskID: current.ID,
 		StepID: stepID, Label: "Report", Path: "output/report.txt", MediaType: "text/plain"}, proofs["output/report.txt"])
 	if _, err := fixture.route.store.RecordValidatedArtifact(ctx, current.OwnerID, artifact, current.Lease.Owner, current.Lease.Version); err != nil {
@@ -407,42 +396,17 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 	current := commitTaskPlanForStepBinding(t, fixture, plan, "plan-real-runner-check")
 	viewID := "v" + strings.Repeat("0", 64)
 	snapshot := taskValidationWorkspaceSnapshotDigest(t, ctx, fixture.route.store.pool, workspaceID, workspaceValue.Revision)
-	failedDigest := taskPlanStepTestDigest("initial failing check")
-	failedCall, failedOp := taskPlanStepOperationFixture(t, fixture, current, "call-failing-check", "shell_exec", failedDigest)
-	failedOp.WorkspaceID, failedOp.BindingVersion = workspaceID, binding.BindingVersion
-	failedOp.InputRevision, failedOp.WorkspaceCheckpointRevision = current.InputRevision, current.WorkspaceCheckpointRevision
-	failedOp, _, err = fixture.route.store.CreateOperation(ctx, failedOp, current.Lease.Owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	failedStepID := commitToolCallStepForPlanBindingWithStatus(t, fixture, current, failedCall, "failing-check-start", task.StepRunning, "")
-	if _, err := fixture.route.store.UpdateOperation(ctx, taskPlanOperationUpdate(current, fixture.host, failedOp, 1, "verify", task.OperationDispatched)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.route.store.UpdateOperation(ctx, taskPlanOperationUpdate(current, fixture.host, failedOp, 0, "", task.OperationFailed)); err != nil {
-		t.Fatal(err)
-	}
-	commitToolCallStepForPlanBindingWithStatus(t, fixture, current, failedCall, "failing-check-end", task.StepFailed, failedStepID)
+	child := delegateSettlementNode(t, fixture, current, "verify", "shell_exec")
+	failedOp, _ := child.execute(t, "call-failing-check", binding.BindingVersion, task.OperationFailed)
+	failedDigest := failedOp.RequestHash
 	failedResult := taskValidationPlanRunnerResult(t, check, plan, current, failedOp.ID, failedDigest, viewID,
 		binding.BindingVersion, workspaceValue.Revision, snapshot, 1, strings.Repeat("b", 64))
 	if err := storeTaskValidationReplayTestHostResult(ctx, fixture.route.store, failedOp.ID, string(failedResult)); err != nil {
 		t.Fatal(err)
 	}
-	requestDigest := taskPlanStepTestDigest("shell execution for verification")
-	call, operation := taskPlanStepOperationFixture(t, fixture, current, "call-real-runner-check", "shell_exec", requestDigest)
-	operation.WorkspaceID, operation.BindingVersion = workspaceID, binding.BindingVersion
-	operation.InputRevision, operation.WorkspaceCheckpointRevision = current.InputRevision, current.WorkspaceCheckpointRevision
-	created, _, err := fixture.route.store.CreateOperation(ctx, operation, current.Lease.Owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	commitToolCallStepForPlanBinding(t, fixture, current, call, "runner-check-result")
-	if _, err := fixture.route.store.UpdateOperation(ctx, taskPlanOperationUpdate(current, fixture.host, created, 1, "verify", task.OperationDispatched)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.route.store.UpdateOperation(ctx, taskPlanOperationUpdate(current, fixture.host, created, 0, "", task.OperationSucceeded)); err != nil {
-		t.Fatal(err)
-	}
+	created, _ := child.execute(t, "call-real-runner-check", binding.BindingVersion, task.OperationSucceeded)
+	child.complete(t)
+	requestDigest := created.RequestHash
 	request := app.TaskPlanNodeSettlement{Task: current, PlanRevision: 1, PlanStepID: "verify",
 		ReceiptID: "complete-runner-check", ReceiptDigest: taskPlanStepTestDigest("complete runner check")}
 	if rejected, err := fixture.route.store.SettleTaskPlanNode(ctx, request); err != nil || rejected.State != "rejected" || rejected.Replayed {
@@ -522,20 +486,104 @@ WHERE attempt_id=$1 AND failed_operation_id=$2 AND passing_operation_id=$3`, res
 
 func settlePlanNodeOperation(t *testing.T, fixture s03AgentTaskFixture, current task.Task, stepID string) {
 	t.Helper()
+	child := delegateSettlementNode(t, fixture, current, stepID, "terminal_exec")
+	child.execute(t, "call-"+stepID, 0, task.OperationSucceeded)
+	child.complete(t)
+}
+
+type settlementNodeChild struct {
+	fixture      s03AgentTaskFixture
+	current      task.Task
+	stepID, tool string
+	service      *app.AgentChildSessionService
+	child        app.AgentChildSession
+}
+
+func delegateSettlementNode(t *testing.T, fixture s03AgentTaskFixture, current task.Task, stepID, tool string) settlementNodeChild {
+	t.Helper()
 	ctx := context.Background()
-	call, operation := taskPlanStepOperationFixture(t, fixture, current, "call-"+stepID, "terminal_exec",
-		taskPlanStepTestDigest("operation-"+stepID))
-	if _, _, err := fixture.route.store.CreateOperation(ctx, operation, current.Lease.Owner); err != nil {
+	store := fixture.route.store
+	children, err := app.NewAgentChildSessionService(store)
+	if err != nil {
 		t.Fatal(err)
 	}
-	taskStepID := commitToolCallStepForPlanBindingWithStatus(t, fixture, current, call, "start-"+stepID, task.StepRunning, "")
-	if _, err := fixture.route.store.UpdateOperation(ctx, taskPlanOperationUpdate(current, fixture.host, operation, 1, stepID, task.OperationDispatched)); err != nil {
+	child, replay, err := children.Create(ctx, app.AgentChildSessionCommand{Fence: fixture.fence,
+		ParentSessionID: fixture.fence.AgentSessionID, SpawnKey: "delegate-" + stepID, PlanStepID: stepID, PlanRevision: 1,
+		RootCheckpointThroughSequence: rootAgentCheckpointBaselineForTest(t, store, current.ID, current.OwnerID, fixture.fence.AgentSessionID),
+		Arguments:                     []byte(`{"objective":"perform authorized work"}`), Title: "Work", AllowedTools: []string{tool}})
+	if err != nil || replay {
+		t.Fatalf("delegate node %s: replay=%v err=%v", stepID, replay, err)
+	}
+	checkpoints, err := app.NewAgentCheckpointService(store, step5AgentCheckpointSealer(t))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.route.store.UpdateOperation(ctx, taskPlanOperationUpdate(current, fixture.host, operation, 0, "", task.OperationSucceeded)); err != nil {
+	saveStep5AgentChildCheckpoint(t, ctx, checkpoints, fixture, child)
+	return settlementNodeChild{fixture: fixture, current: current, stepID: stepID, tool: tool, service: children, child: child}
+}
+
+func (c settlementNodeChild) execute(t *testing.T, callID string, bindingVersion int64, outcome task.OperationStatus) (task.Operation, string) {
+	t.Helper()
+	ctx := context.Background()
+	f, current := c.fixture, c.current
+	store := f.route.store
+	modelCall := planAttemptChildModelCall(t, f, current, c.child, callID, c.tool)
+	modelCall.Arguments = fmt.Sprintf(`{"morde_plan_step_id":%q,"morde_plan_revision":1}`, c.stepID)
+	admission, err := store.AdmitAgentToolCall(ctx, modelCall, false)
+	if err != nil || admission.Status != app.AgentToolCallAdmitted {
+		t.Fatalf("admit delegated operation %s: status=%q err=%v", callID, admission.Status, err)
+	}
+	digest, err := app.AgentToolCallRequestDigest(modelCall)
+	if err != nil {
 		t.Fatal(err)
 	}
-	commitToolCallStepForPlanBindingWithStatus(t, fixture, current, call, "done-"+stepID, task.StepSucceeded, taskStepID)
+	call, op := taskPlanStepOperationFixture(t, f, current, callID, c.tool, digest[:])
+	call.AgentSessionID = c.child.SessionID
+	if bindingVersion != 0 {
+		op.WorkspaceID, op.BindingVersion = current.WorkspaceID, bindingVersion
+		op.InputRevision, op.WorkspaceCheckpointRevision = current.InputRevision, current.WorkspaceCheckpointRevision
+	}
+	created, replay, err := store.CreateOperation(ctx, op, current.Lease.Owner)
+	if err != nil || replay {
+		t.Fatalf("create operation %s: replay=%v err=%v", callID, replay, err)
+	}
+	step := commitToolCallStepForPlanBindingWithStatus(t, f, current, call, "start-"+callID, task.StepRunning, "")
+	if _, err := store.UpdateOperation(ctx, taskPlanOperationUpdate(current, f.host, created, 1, c.stepID, task.OperationDispatched)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordAgentToolCallUsage(ctx, modelCall, app.AgentToolCallUsageDispatched, app.AgentToolUsageEvidenceWorkerDispatch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateOperation(ctx, taskPlanOperationUpdate(current, f.host, created, 0, "", outcome)); err != nil {
+		t.Fatal(err)
+	}
+	status := task.StepSucceeded
+	if outcome == task.OperationFailed {
+		status = task.StepFailed
+	}
+	commitToolCallStepForPlanBindingWithStatus(t, f, current, call, "done-"+callID, status, step)
+	if err := store.RecordAgentToolCallUsage(ctx, modelCall, app.AgentToolCallUsageSettled, app.AgentToolUsageEvidenceWorkerResult); err != nil {
+		t.Fatal(err)
+	}
+	return created, step
+}
+
+func (c settlementNodeChild) complete(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	savePlanAttemptChildResultCheckpoint(t, c.fixture, c.child)
+	var digest []byte
+	if err := c.fixture.route.store.pool.QueryRow(ctx, `SELECT checkpoint_digest FROM task_agent_sessions
+WHERE task_id=$1 AND session_id=$2 AND checkpoint_through_seq=1`, c.current.ID, c.child.SessionID).Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	result := "Completed " + c.stepID
+	hash := sha256.Sum256([]byte(result))
+	if _, _, err := c.service.Settle(ctx, app.AgentChildSessionSettleCommand{Fence: c.fixture.fence,
+		ActorSessionID: c.fixture.fence.AgentSessionID, SessionID: c.child.SessionID, Status: task.StepSucceeded,
+		CheckpointThrough: 1, CheckpointDigest: digest, Summary: result, ResultBytes: int64(len(result)), ResultSHA256: hash[:]}); err != nil {
+		t.Fatalf("settle delegated node %s: %v", c.stepID, err)
+	}
 }
 
 func refreshPlanAttemptTask(t *testing.T, fixture s03AgentTaskFixture, current task.Task) task.Task {

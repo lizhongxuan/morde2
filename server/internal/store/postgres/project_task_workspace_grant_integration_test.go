@@ -60,6 +60,7 @@ VALUES ('p1234567',NULL,'synthetic','http://127.0.0.1','test',decode(repeat('01'
 	if err != nil {
 		t.Fatal(err)
 	}
+	useLegacyRouteDecisionFixture(t, f.store, message.ID)
 	claim, found, err := f.store.ClaimConversationRoute(ctx, "project-workspace-grant-router", time.Minute)
 	if err != nil || !found || claim.Message.ID != message.ID {
 		t.Fatalf("claim project message: found=%t err=%v", found, err)

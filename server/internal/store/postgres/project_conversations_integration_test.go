@@ -120,6 +120,7 @@ VALUES ('p1234567',NULL,'synthetic','http://127.0.0.1','test',decode(repeat('01'
 	if err != nil || replay {
 		t.Fatalf("accept cross-actor message: replay=%t err=%v", replay, err)
 	}
+	useLegacyRouteDecisionFixture(t, store, cross.ID)
 	crossClaim, found, err := store.ClaimConversationRoute(ctx, "project-cross-actor-router", time.Minute)
 	if err != nil || !found || crossClaim.Message.ID != cross.ID {
 		t.Fatalf("claim cross-actor message: found=%t err=%v", found, err)

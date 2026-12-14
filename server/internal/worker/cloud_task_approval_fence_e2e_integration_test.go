@@ -390,7 +390,7 @@ func testCloudTaskApprovalIsRevalidatedAfterAuthorizationChange(t *testing.T, re
 	var originalApproval task.PendingRequest
 	var initialDetails app.TaskDetails
 	if err := waitF01(t, ctx, func() (bool, error) {
-		details, err := store.GetTask(ctx, accepted.ID, taskOwnerID)
+		details, err := pollTaskDetails(ctx, store, accepted.ID, taskOwnerID)
 		if err != nil {
 			return false, err
 		}
@@ -449,7 +449,7 @@ func testCloudTaskApprovalIsRevalidatedAfterAuthorizationChange(t *testing.T, re
 		go func() { stopDone <- stopWorker.Run(stopCtx) }()
 		defer stopF01Worker(t, stopTaskWorker, stopDone, "Host grant revocation TaskStopWorker")
 		if err := waitF01(t, ctx, func() (bool, error) {
-			final, err := store.GetTask(ctx, accepted.ID, taskOwnerID)
+			final, err := pollTaskDetails(ctx, store, accepted.ID, taskOwnerID)
 			if err != nil {
 				return false, err
 			}
@@ -525,7 +525,7 @@ func testCloudTaskApprovalIsRevalidatedAfterAuthorizationChange(t *testing.T, re
 
 	var renewedApproval task.PendingRequest
 	if err := waitF01(t, ctx, func() (bool, error) {
-		current, err := store.GetTask(ctx, accepted.ID, taskOwnerID)
+		current, err := pollTaskDetails(ctx, store, accepted.ID, taskOwnerID)
 		if err != nil {
 			return false, err
 		}
@@ -578,7 +578,7 @@ func testCloudTaskApprovalIsRevalidatedAfterAuthorizationChange(t *testing.T, re
 		restartCancel, restartDone := startWorker(restartedWorker)
 		defer stopF01Worker(t, restartCancel, restartDone, "TaskWorker after renewed approval")
 		if err := waitF01(t, ctx, func() (bool, error) {
-			current, err := store.GetTask(ctx, accepted.ID, taskOwnerID)
+			current, err := pollTaskDetails(ctx, store, accepted.ID, taskOwnerID)
 			if err != nil {
 				return false, err
 			}
@@ -674,7 +674,7 @@ WHERE task_id=$1 AND id IN ($2,$3) AND resolution_ack_at IS NOT NULL`,
 	go func() { stopDone <- stopWorker.Run(stopCtx) }()
 	defer stopF01Worker(t, stopTaskWorker, stopDone, "approval-revocation TaskStopWorker")
 	if err := waitF01(t, ctx, func() (bool, error) {
-		final, err := store.GetTask(ctx, accepted.ID, taskOwnerID)
+		final, err := pollTaskDetails(ctx, store, accepted.ID, taskOwnerID)
 		if err != nil {
 			return false, err
 		}

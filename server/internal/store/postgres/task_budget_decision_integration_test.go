@@ -222,7 +222,9 @@ VALUES ($1,$2,$3,$4,$5,$5,1,1,$6,decode('02','hex'),$7,$8,$9,$10)`, modelFence.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.DownTo(ctx, 323); err == nil || !strings.Contains(strings.ToLower(err.Error()), "cannot roll back task budget decision") {
+	// Exercise the decision guard itself. Later versions independently protect
+	// dispatch evidence for this routed Task.
+	if _, err := provider.ApplyVersion(ctx, 324, false); err == nil || !strings.Contains(strings.ToLower(err.Error()), "cannot roll back task budget decision") {
 		closeProvider()
 		t.Fatalf("migration rollback with decision facts = %v; want rollback guard", err)
 	}

@@ -37,6 +37,11 @@ func receiveCausalMessage(t *testing.T, store *Store, claim app.ConversationRout
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Follow-ups classified by the same gateway as the fixture's first message
+	// must use its routing contract, including when they arrive out of order.
+	if claim.ExecutionVersion == 1 {
+		useLegacyRouteDecisionFixture(t, store, message.ID)
+	}
 	return message
 }
 
@@ -448,6 +453,7 @@ func TestConversationRouteCausalityMigrationPreservesAndProtectsLedger(t *testin
 	if _, err := provider.Up(ctx); err != nil {
 		t.Fatalf("restore causal routing migration: %v", err)
 	}
+	expireMigratedClassifierLease(t, store, fixture)
 	prior, found, err := store.ClaimConversationRoute(ctx, "causal-migration-recovery-worker", time.Minute)
 	if err != nil || !found || prior.Message.ID != fixture.Message.ID {
 		t.Fatalf("reclaim in-flight route after execution-version migration: id=%s found=%t err=%v", prior.Message.ID, found, err)

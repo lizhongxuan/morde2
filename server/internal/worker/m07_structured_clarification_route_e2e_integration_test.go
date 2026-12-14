@@ -91,6 +91,7 @@ func TestM07RoutedConversationExposesStructuredTaskClarification(t *testing.T) {
 		t.Fatalf("accept original M07 conversation message: message=%+v replayed=%t err=%v", acceptedMessage, replayed, err)
 	}
 
+	prepareClassifierReceipt(t, ctx, pool, acceptedMessage.ID)
 	routeWorker, err := NewConversationRouteWorker(ConversationRouteWorkerOptions{
 		Queue: store, Actions: store, Models: m07NewRouteClassifier{}, WorkerID: "m07-structured-route-worker",
 		LeaseDuration: time.Minute, PollInterval: time.Millisecond, MaxConcurrent: 1, Logger: zap.NewNop(),

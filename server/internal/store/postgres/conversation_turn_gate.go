@@ -648,6 +648,18 @@ FROM conversation_turn_gates WHERE id=$1`, result.ID).Scan(&expired); err != nil
 			if len(response.Ciphertext) != 0 || (response.Decision != task.PendingDecisionApprove && response.Decision != task.PendingDecisionReject) {
 				return domain.InvalidArgument("turn_gate", "approval requires an explicit decision")
 			}
+			if response.Decision == task.PendingDecisionApprove {
+				// An immutable page proves what was requested, but only the
+				// current head can authorize a new operation.
+				digest, err := currentTurnGateCheckpoint(ctx, tx, result.ServiceInstanceID, result.OwnerID,
+					result.ActorID, result.ConversationID, result.SessionID, result.CheckpointThrough)
+				if err != nil {
+					return err
+				}
+				if !bytes.Equal(digest, result.CheckpointDigest) {
+					return domain.NewError(domain.CodeConflict, "original Turn checkpoint changed")
+				}
+			}
 			status = "approved"
 			if response.Decision == task.PendingDecisionReject {
 				status = "rejected"
@@ -669,16 +681,18 @@ VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, response.Idempotency.OwnerID
 			return domain.NewError(domain.CodeIdempotencyConflict, "idempotency key was used for another Turn response")
 		}
 		if result.Kind == "clarification" {
-			updated, err := tx.Exec(ctx, `UPDATE conversation_message_routes SET state='pending',route_attempt=route_attempt+1,
+			var mutationID string
+			err := tx.QueryRow(ctx, `UPDATE conversation_message_routes SET state='pending',route_attempt=route_attempt+1,
 auto_retry_count=0,available_after=clock_timestamp(),failure_reason='',updated_at=clock_timestamp()
 WHERE service_instance_id=$1::uuid AND owner_id=$2 AND actor_id=$3 AND conversation_id=$4 AND message_id=$5
  AND state='waiting_user' AND lease_owner='' AND lease_expires_at IS NULL AND main_agent_tools_enabled
- AND route_attempt<9223372036854775807`, result.ServiceInstanceID, result.OwnerID, result.ActorID, result.ConversationID, result.MessageID)
+ AND route_attempt<9223372036854775807
+RETURNING client_message_id`, result.ServiceInstanceID, result.OwnerID, result.ActorID, result.ConversationID, result.MessageID).Scan(&mutationID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.NewError(domain.CodeConflict, "original Turn could not be resumed")
+			}
 			if err != nil {
 				return fmt.Errorf("resume main Agent Turn after clarification: %w", err)
-			}
-			if updated.RowsAffected() != 1 {
-				return domain.NewError(domain.CodeConflict, "original Turn could not be resumed")
 			}
 			messageUpdate, err := tx.Exec(ctx, `UPDATE conversation_messages SET delivery_status='pending'
 WHERE id=$1 AND owner_id=$2 AND actor_id=$3 AND conversation_id=$4 AND role='user' AND task_id IS NULL
@@ -687,10 +701,6 @@ WHERE id=$1 AND owner_id=$2 AND actor_id=$3 AND conversation_id=$4 AND role='use
 				return domain.NewError(domain.CodeConflict, "original Turn message could not be resumed")
 			}
 			if err := syncConversationDuplicateMessages(ctx, tx, result.MessageID); err != nil {
-				return err
-			}
-			var mutationID string
-			if err := tx.QueryRow(ctx, `SELECT client_message_id FROM conversation_messages WHERE id=$1`, result.MessageID).Scan(&mutationID); err != nil {
 				return err
 			}
 			if err := recordAccountObjectChanges(ctx, tx, accountObjectChange{OwnerID: result.OwnerID,

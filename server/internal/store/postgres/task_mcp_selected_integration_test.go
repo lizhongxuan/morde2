@@ -325,6 +325,7 @@ VALUES ('p1234567',$1,'synthetic project model','http://127.0.0.1','test',decode
 			if err != nil {
 				t.Fatal(err)
 			}
+			useLegacyRouteDecisionFixture(t, project.store, message.ID)
 			claim, found, err := project.store.ClaimConversationRoute(ctx, "project-mcp-route", time.Minute)
 			if err != nil || !found || claim.Message.ID != message.ID {
 				t.Fatalf("claim project MCP message: found=%t err=%v", found, err)

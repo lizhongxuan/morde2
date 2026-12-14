@@ -1155,6 +1155,7 @@ func (s *Store) taskEventPage(ctx context.Context, ownerID, taskID string, after
 		return app.TaskEventPage{}, domain.InvalidArgument("limit", "event limit is out of range")
 	}
 	var result app.TaskEventPage
+	var cursorExpired bool
 	err := s.withTaskSnapshot(ctx, func(tx pgx.Tx) error {
 		var current int64
 		var status string
@@ -1201,7 +1202,10 @@ FROM tasks t WHERE t.id=$1 AND t.owner_id=$2`
 			return fmt.Errorf("read earliest task event: %w", err)
 		}
 		if current > after && (first == 0 || after < first-1) {
-			return domain.NewError(domain.CodeEventCursorExpired, "event cursor has expired")
+			// Finish the snapshot and recheck visibility before returning any
+			// recovery metadata. An expired cursor must not return event bodies.
+			cursorExpired = true
+			return nil
 		}
 		rows, err := sqlcgen.New(tx).ListTaskEvents(ctx, sqlcgen.ListTaskEventsParams{TaskID: taskID, Sequence: after, Limit: limit})
 		if err != nil {
@@ -1222,6 +1226,9 @@ FROM tasks t WHERE t.id=$1 AND t.owner_id=$2`
 		for index := range result.Items {
 			result.Items[index].Payload = []byte(`{}`)
 		}
+	}
+	if cursorExpired {
+		return result, domain.NewError(domain.CodeEventCursorExpired, "event cursor has expired")
 	}
 	return result, nil
 }

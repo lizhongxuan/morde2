@@ -482,7 +482,7 @@ func waitM06ClarificationTask(t *testing.T, ctx context.Context, store interface
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		details, err := store.GetTask(ctx, taskID, ownerID)
+		details, err := pollTaskDetails(ctx, store, taskID, ownerID)
 		if err != nil {
 			t.Fatalf("read Task %s while waiting for %s: %v", taskID, status, err)
 		}

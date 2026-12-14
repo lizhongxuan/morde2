@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -203,6 +204,7 @@ func createSharedProjectTaskForInitiator(t *testing.T, fixture projectAttachment
 		Authorization: task.Authorization{Kind: string(identity.KindSession), TokenID: token.ID, Version: 1, ExpiresAt: &token.ExpiresAt}}); err != nil {
 		t.Fatalf("accept shared project Task message: %v", err)
 	}
+	useLegacyRouteDecisionFixture(t, store, message.ID)
 	claim, found, err := store.ClaimConversationRoute(ctx, "shared-work-item-router", time.Minute)
 	if err != nil || !found || claim.Message.ID != message.ID {
 		t.Fatalf("claim shared project Task message: found=%t err=%v", found, err)
@@ -349,54 +351,55 @@ WHERE owner_id=$1 AND source='task' AND call_id=$2`, fixture.ownerID, reservatio
 }
 
 func TestProjectWorkItemModelBudgetMigrationDoesNotBackfillAndProtectsRollback(t *testing.T) {
-	fixture, projectID, _ := newProjectBudgetTaskFixture(t, "work item migration", 100_000, 100_000)
+	store, pool := newTemporaryStore(t)
 	ctx := context.Background()
+	owner := createTestUser(t, store, 2, 2000, 4096)
+	projectID := createProjectStoreFixture(t, ctx, store, owner.ID, "work item migration",
+		"legacy item without a budget", "work-item-migration-project").ID
+	provider, closeProvider, err := newMigrationProvider(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeProvider()
+	if _, err := provider.DownTo(ctx, 317); err != nil {
+		t.Fatalf("restore schema before work item budgets: %v", err)
+	}
 	itemID := mustID(t, project.NewID)
 	item := project.WorkItem{ID: itemID, ProjectID: projectID, Title: "Legacy work item", Description: "",
-		AcceptanceCriteria: []string{"legacy item remains unconfigured"}, AssigneeID: fixture.ownerID,
+		AcceptanceCriteria: []string{"legacy item remains unconfigured"}, AssigneeID: owner.ID,
 		State: project.WorkItemOpen, Version: 1}
-	if _, replay, err := fixture.store.CreateProjectWorkItem(ctx, fixture.ownerID, item, "work-migration-item-"+itemID); err != nil || replay {
+	if _, replay, err := store.CreateProjectWorkItem(ctx, owner.ID, item, "work-migration-item-"+itemID); err != nil || replay {
 		t.Fatalf("create pre-existing work item fixture: replay=%t err=%v", replay, err)
 	}
+	if _, err := provider.UpTo(ctx, 318); err != nil {
+		t.Fatalf("migrate legacy work item: %v", err)
+	}
 	var budgetRows int
-	if err := fixture.store.pool.QueryRow(ctx, `SELECT count(*) FROM project_work_item_model_budgets WHERE project_id=$1`, projectID).Scan(&budgetRows); err != nil || budgetRows != 0 {
+	if err := store.pool.QueryRow(ctx, `SELECT count(*) FROM project_work_item_model_budgets WHERE project_id=$1`, projectID).Scan(&budgetRows); err != nil || budgetRows != 0 {
 		t.Fatalf("legacy work item was backfilled with %d budget rows: %v", budgetRows, err)
 	}
-	if _, err := fixture.store.pool.Exec(ctx, `INSERT INTO project_work_item_model_budgets
+	if _, err := store.pool.Exec(ctx, `INSERT INTO project_work_item_model_budgets
 (project_id,work_item_id,policy_version,initial_model_tokens,allocated_model_tokens,hard_limit_model_tokens)
 VALUES ($1,$2,'morde.auto_renew.v1',100,100,200)`, projectID, itemID); err != nil {
 		t.Fatalf("configure budget for rollback guard: %v", err)
 	}
-	provider, closeProvider, err := newMigrationProvider(fixture.store.pool)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := provider.DownTo(ctx, 317); err == nil || !strings.Contains(err.Error(), "cannot roll back configured project work item model budgets") {
+		t.Fatalf("expected configured work item budget rollback guard, got %v", err)
 	}
-	if _, err := provider.DownTo(ctx, 317); err == nil {
-		closeProvider()
-		t.Fatal("migration rolled back while configured work item budget data would be lost")
-	}
-	closeProvider()
-	if err := fixture.store.pool.QueryRow(ctx, `SELECT count(*) FROM project_work_item_model_budgets WHERE project_id=$1 AND work_item_id=$2`,
+	if err := store.pool.QueryRow(ctx, `SELECT count(*) FROM project_work_item_model_budgets WHERE project_id=$1 AND work_item_id=$2`,
 		projectID, itemID).Scan(&budgetRows); err != nil || budgetRows != 1 {
 		t.Fatalf("failed rollback damaged configured budget row count=%d err=%v", budgetRows, err)
 	}
-	if _, err := fixture.store.pool.Exec(ctx, `DELETE FROM project_work_item_model_budgets WHERE project_id=$1 AND work_item_id=$2`,
+	if _, err := store.pool.Exec(ctx, `DELETE FROM project_work_item_model_budgets WHERE project_id=$1 AND work_item_id=$2`,
 		projectID, itemID); err != nil {
 		t.Fatal(err)
 	}
-	provider, closeProvider, err = newMigrationProvider(fixture.store.pool)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := provider.DownTo(ctx, 317); err != nil {
-		closeProvider()
 		t.Fatalf("roll back empty additive model budget migration: %v", err)
 	}
 	if _, err := provider.UpTo(ctx, 318); err != nil {
-		closeProvider()
 		t.Fatalf("reapply additive model budget migration: %v", err)
 	}
-	closeProvider()
 }
 
 func TestTaskModelV1IncludesAttributedReviewUsageAndKeepsLegacyScope(t *testing.T) {

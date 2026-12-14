@@ -625,7 +625,11 @@ func (s *Store) GetGraph(ctx context.Context, principal identity.Principal, task
 		ReadySteps:   []string{},
 		Dependencies: []app.DAGTaskDependencyView{},
 	}
-	err := s.withTaskSnapshot(ctx, func(tx pgx.Tx) error {
+	// Readiness revalidates completed attempts and their evidence with FOR SHARE.
+	// Keep a single repeatable snapshot, but allow PostgreSQL to lock those rows.
+	err := withTx(ctx, func(ctx context.Context) (pgx.Tx, error) {
+		return s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadWrite})
+	}, func(tx pgx.Tx) error {
 		ownerID, err := taskOwnerIDForActor(ctx, tx, taskID, principal.UserID, false, false)
 		if err != nil {
 			return err

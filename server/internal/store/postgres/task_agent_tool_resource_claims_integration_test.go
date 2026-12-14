@@ -271,10 +271,10 @@ func TestTaskAgentToolResourceClaimsMigrationBackfillsLegacyUsageTaskWide(t *tes
 		t.Fatalf("open migration provider: %v", err)
 	}
 	defer closeProvider()
-	if _, err := provider.DownTo(ctx, 338); err != nil {
+	if _, err := provider.ApplyVersion(ctx, 339, false); err != nil {
 		t.Fatalf("restore pre-resource-claim schema: %v", err)
 	}
-	if _, err := provider.UpTo(ctx, 339); err != nil {
+	if _, err := provider.ApplyVersion(ctx, 339, true); err != nil {
 		t.Fatalf("apply resource-claim migration over a legacy reserved call: %v", err)
 	}
 

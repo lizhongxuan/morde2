@@ -44,6 +44,7 @@ VALUES ('p1234567',NULL,'project attachment model','http://127.0.0.1','test',dec
 	if err != nil {
 		t.Fatal(err)
 	}
+	useLegacyRouteDecisionFixture(t, f.store, message.ID)
 	scope := app.ProjectConversationAttachmentScope{ProjectID: f.projectID, ConversationID: f.conversationID,
 		MessageID: message.ID, ClientAttachmentID: clientSlot, ServiceInstanceID: f.instanceID}
 	data := []byte("synthetic local project attachment")

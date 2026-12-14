@@ -863,6 +863,7 @@ capability_tools=false,capability_vision=false WHERE id=$1`, connection.ID); err
 	if err != nil || replayed {
 		t.Fatalf("accept synthetic compaction initial message: replayed=%t err=%v", replayed, err)
 	}
+	prepareClassifierReceipt(t, ctx, pool, initialMessage.ID)
 	routeWorker, err := NewConversationRouteWorker(ConversationRouteWorkerOptions{
 		Queue: store, Actions: store, Models: budgetCompactionRouteModels{contextWindow: routeWindow},
 		WorkerID: "budget-compaction-route-worker", LeaseDuration: time.Minute, PollInterval: time.Millisecond,

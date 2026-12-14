@@ -440,7 +440,7 @@ WHERE t.id=$1 AND t.owner_id=$2 AND s.session_id=$3 AND i.agent_generation=t.age
 	}
 	releaseParentStop.Do(func() { close(guardian.allowStop) })
 	if err := waitF01(t, ctx, func() (bool, error) {
-		current, err := store.GetTask(ctx, parent.Task.ID, owner.ID)
+		current, err := pollTaskDetails(ctx, store, parent.Task.ID, owner.ID)
 		return err == nil && current.Task.Status == task.StatusCancelled, err
 	}, nil, nil); err != nil {
 		t.Fatalf("parent Task did not reach cancelled status: %v", err)
@@ -461,7 +461,7 @@ WHERE t.id=$1 AND t.owner_id=$2 AND s.session_id=$3 AND i.agent_generation=t.age
 
 	close(model.siblingRelease)
 	if err := waitF01(t, ctx, func() (bool, error) {
-		current, err := store.GetTask(ctx, sibling.Task.ID, owner.ID)
+		current, err := pollTaskDetails(ctx, store, sibling.Task.ID, owner.ID)
 		return err == nil && current.Task.Status == task.StatusCompleted, err
 	}, completionErrors, nil); err != nil {
 		diagnosticCtx, cancelDiagnostic := context.WithTimeout(context.Background(), 5*time.Second)

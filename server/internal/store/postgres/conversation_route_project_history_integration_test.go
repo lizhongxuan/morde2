@@ -40,6 +40,7 @@ func projectHistoryClaimWithReference(t *testing.T, f projectAttachmentFixture, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	useLegacyRouteDecisionFixture(t, f.store, message.ID)
 	claim, found, err := f.store.ClaimConversationRoute(ctx, "project-history-router", time.Minute)
 	if err != nil || !found || claim.Message.ID != message.ID {
 		t.Fatalf("claim project message: id=%q found=%t err=%v", claim.Message.ID, found, err)

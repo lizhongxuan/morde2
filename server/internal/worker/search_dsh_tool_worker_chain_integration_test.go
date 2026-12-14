@@ -957,7 +957,7 @@ func waitForSearchDSHTask(ctx context.Context, store interface {
 	GetTask(context.Context, string, string) (app.TaskDetails, error)
 }, taskID, ownerID string) (app.TaskDetails, error) {
 	for {
-		details, err := store.GetTask(ctx, taskID, ownerID)
+		details, err := pollTaskDetails(ctx, store, taskID, ownerID)
 		if err != nil {
 			return app.TaskDetails{}, err
 		}

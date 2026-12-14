@@ -396,16 +396,8 @@ func newProjectBudgetTaskFixture(t *testing.T, name string, projectLimit, accoun
 WHERE id=$1`, "p1234567"); err != nil {
 		t.Fatalf("make test connection a shared platform model: %v", err)
 	}
-	if _, err := store.pool.Exec(ctx, `INSERT INTO model_account_budgets(owner_id,token_limit,max_concurrent)
-VALUES ($1,$2,10) ON CONFLICT (owner_id) DO UPDATE SET token_limit=EXCLUDED.token_limit,max_concurrent=EXCLUDED.max_concurrent`, fixture.ownerID, accountLimit); err != nil {
-		t.Fatalf("set platform model account allowance: %v", err)
-	}
-	if _, err := store.pool.Exec(ctx, `UPDATE owner_execution_controls SET state='enabled' WHERE owner_id=$1`, fixture.ownerID); err != nil {
-		t.Fatalf("enable owner Task execution: %v", err)
-	}
-	if _, err := store.pool.Exec(ctx, `UPDATE conversations SET project_id=$2 WHERE id=$1`, fixture.conversation.ID, projectID); err != nil {
-		t.Fatalf("attach conversation to project before Task creation: %v", err)
-	}
+	setProjectBudgetAccountLimit(t, store, fixture.ownerID, accountLimit)
+	fixture.conversation = createProjectBudgetConversation(t, store, fixture.ownerID, projectID)
 	initial := fixture.receive(t, "budget-project-task-"+projectID, "prepare a project scoped Task",
 		app.ConversationRoutingInput{ProjectID: projectID})
 	snapshot, err := store.LoadConversationRouteSnapshot(ctx, initial)
@@ -421,7 +413,7 @@ VALUES ($1,$2,10) ON CONFLICT (owner_id) DO UPDATE SET token_limit=EXCLUDED.toke
 		t.Fatal(err)
 	}
 	claimed, found, err := store.ClaimNextTask(ctx, "budget-project-worker", time.Minute)
-	if err != nil || !found || claimed.ID != taskID || claimed.CurrentRevision == nil {
+	if err != nil || !found || claimed.ID != taskID || claimed.ProjectID != projectID || claimed.CurrentRevision == nil {
 		t.Fatalf("claim project Task: id=%q found=%t revision=%v err=%v", claimed.ID, found, claimed.CurrentRevision, err)
 	}
 	checkpointDigest := sha256.Sum256([]byte("project budget Task checkpoint"))
@@ -457,10 +449,7 @@ VALUES ($1,$2,'agent-1',1,'session-1','session-1',0,0,$3,decode('01','hex'),'eng
 func createSecondProjectBudgetTaskFence(t *testing.T, fixture routeActionsTestFixture, projectID string) app.ModelTaskFence {
 	t.Helper()
 	store, ctx := fixture.store, context.Background()
-	conversation := createMainConversationForTest(t, store, fixture.ownerID)
-	if _, err := store.pool.Exec(ctx, `UPDATE conversations SET project_id=$2 WHERE id=$1`, conversation.ID, projectID); err != nil {
-		t.Fatalf("attach second Task conversation to project: %v", err)
-	}
+	conversation := createProjectBudgetConversation(t, store, fixture.ownerID, projectID)
 	claim := fixture.receiveInConversation(t, conversation.ID, "budget-concurrency-second-task", "second concurrent work",
 		app.ConversationRoutingInput{ProjectID: projectID})
 	snapshot, err := store.LoadConversationRouteSnapshot(ctx, claim)
@@ -476,13 +465,13 @@ func createSecondProjectBudgetTaskFence(t *testing.T, fixture routeActionsTestFi
 		t.Fatal(err)
 	}
 	claimed, found, err := store.ClaimNextTask(ctx, "budget-concurrency-worker", time.Minute)
-	if err != nil || !found || claimed.ID != taskID || claimed.CurrentRevision == nil {
+	if err != nil || !found || claimed.ID != taskID || claimed.ProjectID != projectID || claimed.CurrentRevision == nil {
 		t.Fatalf("claim second Task: id=%q found=%t revision=%v err=%v", claimed.ID, found, claimed.CurrentRevision, err)
 	}
 	checkpointDigest := sha256.Sum256([]byte("budget concurrency second task checkpoint"))
-	if _, err := store.pool.Exec(ctx, `UPDATE tasks SET project_id=$2,budget_model_tokens=50000,agent_instance_id='agent-2',
+	if _, err := store.pool.Exec(ctx, `UPDATE tasks SET budget_model_tokens=50000,agent_instance_id='agent-2',
 agent_generation=1,agent_session_id='session-2',agent_engine_version='engine',agent_profile_version='profile',
-checkpoint_through_seq=0,checkpoint_digest=$3 WHERE id=$1`, taskID, projectID, checkpointDigest[:]); err != nil {
+checkpoint_through_seq=0,checkpoint_digest=$3 WHERE id=$1 AND project_id=$2`, taskID, projectID, checkpointDigest[:]); err != nil {
 		t.Fatalf("initialize second Task checkpoint: %v", err)
 	}
 	if _, err := store.pool.Exec(ctx, `INSERT INTO task_agent_sessions(task_id,owner_id,session_id,checkpoint_through_seq,checkpoint_digest)

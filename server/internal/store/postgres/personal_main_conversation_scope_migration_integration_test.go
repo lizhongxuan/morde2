@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"testing"
 
-	"morde/server/internal/app"
 	"morde/server/internal/domain"
 	"morde/server/internal/domain/conversation"
 
@@ -31,11 +30,11 @@ func TestPersonalMainConversationScopeMigrationRemovesProjectReferencesOnly(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	projectConversation, replayed, err := store.CreateProjectConversation(ctx, owner.ID, conversation.Conversation{
-		ID: projectConversationID, OwnerID: owner.ID, ProjectID: projectValue.ID, Title: "Project history survives",
-	}, testIdempotency(owner.ID, "project_conversation.create", "main-scope-project-conversation"))
-	if err != nil || replayed {
-		t.Fatalf("create project conversation = replay %t, err %v", replayed, err)
+	// Current store methods also write Bot bindings, which did not exist at 129.
+	projectConversation := conversation.Conversation{ID: projectConversationID, OwnerID: owner.ID, ProjectID: projectValue.ID}
+	if _, err := pool.Exec(ctx, `INSERT INTO conversations(id,owner_id,project_id,title)
+VALUES ($1,$2,$3,'Project history survives')`, projectConversation.ID, owner.ID, projectValue.ID); err != nil {
+		t.Fatal(err)
 	}
 	// This database is deliberately at migration 129. Seed only the historical
 	// rows needed to prove migration 130 preserves existing project history.
@@ -60,7 +59,7 @@ VALUES ($1::uuid,$2,$3,1)`, serviceInstanceID, owner.ID, projectConversation.ID)
 		t.Fatalf("seed legacy project main pointer: %v", err)
 	}
 	requestHash := sha256.Sum256([]byte("legacy project main result"))
-	for _, operation := range []string{"main_conversation.ensure", "main_conversation.set"} {
+	for _, operation := range []string{"main_conversation.ensure", "main_conversation.set", "project_conversation.create"} {
 		if _, err := pool.Exec(ctx, `INSERT INTO idempotency_keys(owner_id,operation,key,request_hash,resource_id,related_id)
 VALUES ($1,$2,$3,$4,$5,'1')`, owner.ID, operation, "legacy-"+operation, requestHash[:], projectConversation.ID); err != nil {
 			t.Fatalf("seed legacy %s replay: %v", operation, err)
@@ -70,10 +69,17 @@ VALUES ($1,$2,$3,$4,$5,'1')`, owner.ID, operation, "legacy-"+operation, requestH
 	if err != nil {
 		t.Fatal(err)
 	}
-	personalRecord := app.IdempotencyRecord{OwnerID: personalOwner.ID, Operation: "main_conversation.ensure", Key: "personal-main-preserved",
-		RequestHash: requestHash[:], ResourceID: personalID}
-	if _, replayed, err := store.EnsureMainConversation(ctx, conversation.Conversation{ID: personalID, OwnerID: personalOwner.ID}, personalRecord); err != nil || replayed {
-		t.Fatalf("create personal main conversation = replay %t, err %v", replayed, err)
+	if _, err := pool.Exec(ctx, `INSERT INTO conversations(id,owner_id,title) VALUES ($1,$2,'Personal')`,
+		personalID, personalOwner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO account_main_conversations(service_instance_id,owner_id,conversation_id,version)
+VALUES ($1::uuid,$2,$3,1)`, serviceInstanceID, personalOwner.ID, personalID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO idempotency_keys(owner_id,operation,key,request_hash,resource_id,related_id)
+VALUES ($1,'main_conversation.ensure','personal-main-preserved',$2,$3,'1')`, personalOwner.ID, requestHash[:], personalID); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := provider.UpTo(ctx, 130); err != nil {

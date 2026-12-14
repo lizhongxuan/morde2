@@ -121,7 +121,7 @@ AND host_id=(SELECT host_id FROM workspace_bindings WHERE workspace_id=$3 AND ow
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newProjectRouteWorkspaceFixture(t)
 			clientID := fmt.Sprintf("project-snapshot-change-%02d", index)
-			claim := fixture.receive(t, clientID, fixture.digest)
+			claim := fixture.receiveVersion(t, clientID, fixture.digest, 1)
 			snapshot, err := fixture.attachment.store.LoadConversationRouteSnapshot(context.Background(), claim)
 			if err != nil {
 				t.Fatal(err)

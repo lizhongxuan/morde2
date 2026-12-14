@@ -36,10 +36,10 @@ func TestProgressContractMigrationPreservesAcceptedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeProvider()
-	if _, err := provider.DownTo(ctx, 348); err != nil {
+	if _, err := provider.ApplyVersion(ctx, 349, false); err != nil {
 		t.Fatalf("restore pre-progress schema: %v", err)
 	}
-	if _, err := provider.UpTo(ctx, 349); err != nil {
+	if _, err := provider.ApplyVersion(ctx, 349, true); err != nil {
 		t.Fatalf("migrate progress contract: %v", err)
 	}
 	var oldTaskVersion, oldRouteVersion int16
@@ -150,7 +150,7 @@ VALUES ($1::uuid,$2,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,2,true,1)`, f.instanceID,
 	if err != nil || !found || newClaim.Message.ID != message.ID || newClaim.ProgressContractVersion != 1 {
 		t.Fatalf("new claim lost contract: %+v found=%t err=%v", newClaim, found, err)
 	}
-	if _, err := provider.DownTo(ctx, 348); err == nil {
+	if _, err := provider.ApplyVersion(ctx, 349, false); err == nil {
 		t.Fatal("rollback removed an in-use new progress contract")
 	}
 }

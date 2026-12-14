@@ -235,19 +235,12 @@ func TestConversationTurnGateClarificationIsEncryptedAndResumesExactCall(t *test
 		gate.MessageID, gate.CallID).Scan(&toolState); err != nil || toolState != "prepared" {
 		t.Fatalf("answer unexpectedly dispatched tool: state=%q err=%v", toolState, err)
 	}
-	// Emulate a later Worker lease. The durable answer is still tied to the
-	// same message, call and unchanged checkpoint, not to the old lease.
-	if _, err := f.route.store.pool.Exec(ctx, `UPDATE conversation_message_routes SET lease_owner='gate-restart',lease_version=lease_version+1,
-lease_expires_at=clock_timestamp()+interval '1 minute' WHERE message_id=$1`, gate.MessageID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.route.store.pool.Exec(ctx, `UPDATE conversation_main_agent_session_leases SET lease_owner='gate-restart',
-lease_version=lease_version+1,lease_expires_at=clock_timestamp()+interval '1 minute' WHERE active_message_id=$1`, gate.MessageID); err != nil {
-		t.Fatal(err)
+	// Use the actual replacement lease issued by claimResumed above.
+	if resumed.LeaseVersion <= f.call.Claim.LeaseVersion || resumed.MainAgentSessionLeaseVersion <= f.call.Claim.MainAgentSessionLeaseVersion {
+		t.Fatalf("clarification lease not renewed: route=%d session=%d", resumed.LeaseVersion, resumed.MainAgentSessionLeaseVersion)
 	}
 	restarted := f.call
-	restarted.Claim.LeaseOwner, restarted.Claim.LeaseVersion = "gate-restart", f.call.Claim.LeaseVersion+1
-	restarted.Claim.MainAgentSessionLeaseVersion++
+	restarted.Claim = resumed
 	if _, _, err := f.service.ReadResolved(ctx, f.call); domain.CodeOf(err) != domain.CodeConflict {
 		t.Fatalf("old lease read resolved answer: %v", err)
 	}

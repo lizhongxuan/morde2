@@ -277,6 +277,7 @@ func TestA30TaskFileFetchRunsFromChatThroughPostgresHubAndPCBridge(t *testing.T)
 		if err := json.Unmarshal(responseBody, &accepted); err != nil || accepted.Message.ID == "" || accepted.Message.TaskID != "" || accepted.Message.RoutingStatus != "pending" {
 			t.Fatalf("ordinary chat message receipt=%s err=%v", responseBody, err)
 		}
+		prepareClassifierReceipt(t, ctx, pool, accepted.Message.ID)
 		var message conversation.Message
 		var found, routed bool
 		var err error
@@ -1167,7 +1168,7 @@ func waitA30Task(ctx context.Context, store interface {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		details, err := store.GetTask(ctx, taskID, ownerID)
+		details, err := pollTaskDetails(ctx, store, taskID, ownerID)
 		if err != nil {
 			return app.TaskDetails{}, err
 		}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,7 +18,6 @@ import (
 	"morde/server/internal/domain/task"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func modelBudgetCapacityWaitFixture(t *testing.T, accountLimit int64, maxConcurrent int32) (routeActionsTestFixture, app.ModelTaskFence, app.TaskModelBudgetCapacityWaitRequest) {
@@ -666,27 +666,15 @@ WHERE owner_id=$1 AND budget_call_id=$2`, f.ownerID, request.BudgetCallID); err 
 		f.ownerID, request.BudgetCallID); err != nil {
 		t.Fatalf("remove new-version marker before migration replay: %v", err)
 	}
+	preparePublishedCapacityWaitSchema(t, f.store)
 	provider, closeProvider, err := newMigrationProvider(f.store.pool)
 	if err != nil {
-		t.Fatalf("open migration provider for 00270 compatibility check: %v", err)
+		t.Fatal(err)
 	}
-	if _, err := provider.DownTo(ctx, 269); err != nil {
-		closeProvider()
-		t.Fatalf("roll back empty 00270 marker table to simulate an existing 00269 deployment: %v", err)
-	}
-	closeProvider()
-	// Recreate the schema that was actually published with 00269: its table
-	// lacks checkpoint_digest, last_reconciled_at, and the owner fairness index.
-	simulatePublished269CapacityWaitSchema(t, f.store.pool)
-	provider, closeProvider, err = newMigrationProvider(f.store.pool)
-	if err != nil {
-		t.Fatalf("reopen migration provider for 00270 compatibility check: %v", err)
-	}
-	if _, err := provider.UpTo(ctx, 270); err != nil {
-		closeProvider()
+	defer closeProvider()
+	if _, err := provider.ApplyVersion(ctx, 270, true); err != nil {
 		t.Fatalf("apply 00270 over the existing 00269 waiter: %v", err)
 	}
-	closeProvider()
 	var migratedCheckpointDigest []byte
 	if err := f.store.pool.QueryRow(ctx, `SELECT checkpoint_digest FROM model_budget_capacity_waits WHERE task_id=$1`,
 		fence.TaskID).Scan(&migratedCheckpointDigest); err != nil || !bytes.Equal(migratedCheckpointDigest, checkpointDigest) {
@@ -708,6 +696,10 @@ WHERE owner_id=$1 AND budget_call_id=$2`, f.ownerID, request.BudgetCallID); err 
 		!migratedDeadline.After(migratedFirstWaitAt) || migratedDeadline.After(migratedFirstWaitAt.Add(5*time.Minute)) {
 		t.Fatalf("00270 backfill identity/deadline=%s/%s, want %s/%s within five minutes",
 			migratedFirstWaitAt, migratedDeadline, firstWaitAt, migratedExpiry)
+	}
+	// Reapply the slot migration before exercising the current runtime.
+	if _, err := provider.ApplyVersion(ctx, 272, true); err != nil {
+		t.Fatalf("restore 00272 capacity slots: %v", err)
 	}
 	if err := f.store.WaitForTaskModelBudgetCapacity(ctx, request); err != nil {
 		t.Fatalf("replay capacity wait with migrated episode expiry: %v", err)
@@ -739,29 +731,20 @@ WHERE owner_id=$1 AND budget_call_id=$2`, f.ownerID, request.BudgetCallID); err 
 		f.ownerID, request.BudgetCallID); err != nil {
 		t.Fatalf("remove deadline marker before simulating the legacy schema: %v", err)
 	}
-	provider, closeProvider, err := newMigrationProvider(f.store.pool)
-	if err != nil {
-		t.Fatalf("open migration provider before legacy-schema simulation: %v", err)
-	}
-	if _, err := provider.DownTo(ctx, 269); err != nil {
-		closeProvider()
-		t.Fatalf("roll back deadline migration before legacy-schema simulation: %v", err)
-	}
-	closeProvider()
-	simulatePublished269CapacityWaitSchema(t, f.store.pool)
+	preparePublishedCapacityWaitSchema(t, f.store)
 	if _, err := f.store.pool.Exec(ctx, `UPDATE model_budget_capacity_waits
 SET agent_session_id='missing_checkpoint_session' WHERE task_id=$1`, fence.TaskID); err != nil {
 		t.Fatalf("make the legacy checkpoint evidence unavailable: %v", err)
 	}
-	provider, closeProvider, err = newMigrationProvider(f.store.pool)
+	provider, closeProvider, err := newMigrationProvider(f.store.pool)
 	if err != nil {
 		t.Fatalf("open migration provider for fail-closed check: %v", err)
 	}
-	if _, err := provider.UpTo(ctx, 270); err == nil {
-		closeProvider()
-		t.Fatal("00270 accepted a legacy waiter without an exact checkpoint proof")
+	defer closeProvider()
+	if _, err := provider.ApplyVersion(ctx, 270, true); err == nil ||
+		!strings.Contains(err.Error(), "cannot migrate capacity waiters without an exact 32-byte Task Agent checkpoint") {
+		t.Fatalf("expected 00270 to reject an unmatched checkpoint, got %v", err)
 	}
-	closeProvider()
 	var version270Applied, deadlineTable, digestColumn bool
 	var waitRows int
 	if err := f.store.pool.QueryRow(ctx, `SELECT
@@ -779,10 +762,22 @@ SET agent_session_id='missing_checkpoint_session' WHERE task_id=$1`, fence.TaskI
 	}
 }
 
-func simulatePublished269CapacityWaitSchema(t *testing.T, pool interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-}) {
+// Restore only the capacity tables. Other migrations protect unrelated
+// dispatch evidence that must remain intact for this routed Task.
+func preparePublishedCapacityWaitSchema(t *testing.T, store *Store) {
 	t.Helper()
+	pool := store.pool
+	provider, closeProvider, err := newMigrationProvider(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeProvider()
+	for _, version := range []int64{272, 270} {
+		if _, err := provider.ApplyVersion(context.Background(), version, false); err != nil {
+			t.Fatalf("roll back capacity migration %d: %v", version, err)
+		}
+	}
+	// The published 00269 schema predates the fairness index and these columns.
 	if _, err := pool.Exec(context.Background(), `DROP INDEX IF EXISTS model_budget_capacity_waits_owner_fair`); err != nil {
 		t.Fatalf("remove post-deployment fairness index: %v", err)
 	}

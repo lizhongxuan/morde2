@@ -224,12 +224,16 @@ lease_owner='',lease_expires_at=NULL,updated_at=clock_timestamp() WHERE active_m
 		t.Fatal(err)
 	}
 	defer closeProvider()
-	if _, err := provider.DownTo(ctx, 355); err == nil ||
+	before, latestBefore, err := provider.GetVersions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.ApplyVersion(ctx, 356, false); err == nil ||
 		!strings.Contains(err.Error(), "cannot remove main Agent privacy session generations after use") {
 		t.Fatalf("migration 00356 rollback did not guard used generations: %v", err)
 	}
 	version, latest, err := provider.GetVersions(ctx)
-	if err != nil || version != 356 || latest != 356 {
+	if err != nil || version != before || latest != latestBefore {
 		t.Fatalf("guarded migration rollback changed schema version: current=%d latest=%d err=%v", version, latest, err)
 	}
 }

@@ -1584,6 +1584,12 @@ func TestPostgresTaskEventPageDetectsAllEventsExpired(t *testing.T) {
 	if page.HostID != hostValue.ID || page.Status != task.StatusQueued || page.CurrentSequence < 1 {
 		t.Fatalf("expired event page lost authorized snapshot cursor: %#v", page)
 	}
+	other := createTestUser(t, store, 4, 20_000, 40_000)
+	denied, err := store.GetTaskEventPage(ctx, other.ID, created.Task.ID, 0, 10)
+	if err == nil || domain.CodeOf(err) == domain.CodeEventCursorExpired || denied.HostID != "" ||
+		denied.CurrentSequence != 0 || denied.Status != "" || len(denied.Items) > 0 {
+		t.Fatalf("expired cursor exposed a private task: page=%#v err=%v", denied, err)
+	}
 }
 
 func TestPostgresTaskSnapshotDoesNotMixConcurrentEvents(t *testing.T) {

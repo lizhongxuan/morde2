@@ -243,6 +243,7 @@ VALUES ('p1234567',$1,'synthetic','http://127.0.0.1','test',decode(repeat('01',2
 	if err != nil || replayed || first.TaskID != "" {
 		t.Fatalf("initial message receipt = %+v replay=%t err=%v", first, replayed, err)
 	}
+	useLegacyRouteDecisionFixture(t, store, first.ID)
 	claim, found, err := store.ClaimConversationRoute(ctx, "terminal-replay-router", time.Minute)
 	if err != nil || !found || claim.Message.ID != first.ID {
 		t.Fatalf("claim terminal replay receipt: found=%t err=%v", found, err)
@@ -404,6 +405,7 @@ BEFORE INSERT ON conversation_message_routes FOR EACH ROW EXECUTE FUNCTION wait_
 		owner.ID, first.ClientID).Scan(&idempotencyCount); err != nil || idempotencyCount != 1 {
 		t.Fatalf("same-key new idempotency record count=%d err=%v, want one", idempotencyCount, err)
 	}
+	useLegacyRouteDecisionFixture(t, store, created.value.ID)
 	claim, found, err := store.ClaimConversationRoute(ctx, "new-message-replay-router", time.Minute)
 	if err != nil || !found || claim.Message.ID != first.Message.ID {
 		t.Fatalf("claim idempotent message: found=%t err=%v", found, err)
@@ -513,6 +515,9 @@ VALUES ('p1234567',NULL,'synthetic','http://127.0.0.1','test',decode(repeat('01'
 	}
 	if len(seenMessages) != 2 || len(seenActors) != 2 {
 		t.Fatalf("parallel project receipts returned messages=%d actors=%d, want two each", len(seenMessages), len(seenActors))
+	}
+	for messageID := range seenMessages {
+		useLegacyRouteDecisionFixture(t, store, messageID)
 	}
 	seenTasks := make(map[string]bool, len(requests))
 	for range requests {

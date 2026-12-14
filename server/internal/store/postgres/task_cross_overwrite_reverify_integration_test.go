@@ -12,6 +12,7 @@ import (
 
 	"morde/server/internal/app"
 	"morde/server/internal/domain"
+	"morde/server/internal/domain/host"
 	"morde/server/internal/domain/task"
 	"morde/server/internal/domain/workspace"
 	"morde/server/internal/storage/workspacefs"
@@ -110,7 +111,8 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 
 	// Verify OM02 intra-Task resource queuing remains enforced inside Task A while
 	// independent Task B is NOT blocked by Task A's resource claim.
-	sharedClaim := []app.AgentToolResourceClaim{{Kind: "workspace_file", ResourceID: workspaceID + ":app.txt"}}
+	pathHash := sha256.Sum256([]byte("app.txt"))
+	sharedClaim := []app.AgentToolResourceClaim{{Kind: "workspace_path", ResourceID: workspaceID, SubresourceSHA256: hex.EncodeToString(pathHash[:])}}
 	callA1 := fixtureA.call("om02-a-1", "file_write", `{"path":"app.txt","content":"v1"}`)
 	callA1.ResourceClaims = &sharedClaim
 	if admission, err := store.AdmitAgentToolCall(ctx, callA1, false); err != nil || admission.Status != app.AgentToolCallAdmitted {
@@ -124,7 +126,8 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 	if err := store.RecordAgentToolCallUsage(ctx, callA1, app.AgentToolCallUsageSettled, app.AgentToolUsageEvidenceWorkerResult); err != nil {
 		t.Fatalf("settle first intra-task claim: %v", err)
 	}
-	if err := store.RecordAgentToolCallUsage(ctx, callA2, app.AgentToolCallUsageNotDispatched, app.AgentToolUsageEvidenceAdmissionRejected); err != nil {
+	requireResourceClaimAdmission(t, store, callA2, false, app.AgentToolCallAdmitted)
+	if err := store.RecordAgentToolCallUsage(ctx, callA2, app.AgentToolCallUsageSettled, app.AgentToolUsageEvidenceWorkerResult); err != nil {
 		t.Fatalf("release queued intra-task claim: %v", err)
 	}
 
@@ -145,7 +148,9 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 			RuntimeGeneration: fixtureA.host.RuntimeGeneration,
 			RuntimeInstanceID: fixtureA.host.RuntimeInstanceID,
 			ControlVersion:    fixtureA.host.ControlVersion,
+			AIAllowed:         fixtureA.host.ControlState == host.ControlAI,
 		},
+		ViewID:     "v" + strings.Repeat("1", 64),
 		LeaseOwner: taskA.Lease.Owner, LeaseVersion: taskA.Lease.Version,
 		InputRevision: inputRev0, BaseRevision: inputRev0, InputManifestSHA256: initialManifestSHA,
 		OperationKey: "agent:task-a-rev1", RequestHash: reqHashA[:],
@@ -206,7 +211,7 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 		if err != nil {
 			t.Fatalf("create child for %s: %v", spawnKey, err)
 		}
-		childDigest := saveStep5AgentChildCheckpoint(t, ctx, checkpoints, fixtureA, child)
+		saveStep5AgentChildCheckpoint(t, ctx, checkpoints, fixtureA, child)
 		args := fmt.Sprintf(`{"command":"go test ./...","morde_plan_step_id":"verify","morde_plan_revision":%d}`, plan.Revision)
 		call := fixtureA.call(callID, "shell_exec", args)
 		call.TaskFence.AgentSessionID = child.SessionID
@@ -239,18 +244,13 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 		if err := store.RecordAgentToolCallUsage(ctx, call, app.AgentToolCallUsageSettled, app.AgentToolUsageEvidenceWorkerResult); err != nil {
 			t.Fatalf("settle child verify usage %s: %v", callID, err)
 		}
-		viewID := "v" + strings.Repeat("1", 64)
-		runnerResult := taskValidationPlanRunnerResult(t, check, plan, taskA, createdOp.ID, digest[:], viewID,
+		runnerResult := taskValidationPlanRunnerResult(t, check, plan, taskA, createdOp.ID, digest[:], cmdA.ViewID,
 			binding.BindingVersion, targetRevision, snapshotSHA, 0, "")
 		if err := storeTaskValidationReplayTestHostResult(ctx, store, createdOp.ID, string(runnerResult)); err != nil {
 			t.Fatalf("store child verify runner result %s: %v", callID, err)
 		}
-		if _, _, err := children.Settle(ctx, app.AgentChildSessionSettleCommand{
-			Fence: fixtureA.fence, ActorSessionID: fixtureA.fence.AgentSessionID, SessionID: child.SessionID,
-			Status: task.StepSucceeded, Summary: "verified", CheckpointThrough: 0, CheckpointDigest: childDigest,
-		}); err != nil {
-			t.Fatalf("settle child %s: %v", spawnKey, err)
-		}
+		verifier := settlementNodeChild{fixture: fixtureA, current: taskA, stepID: "verify", tool: call.Name, service: children, child: child}
+		verifier.complete(t)
 		return createdOp
 	}
 
@@ -348,6 +348,14 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 	// First verify stale rev 1 snapshot hash cannot settle plan revision 2, then verify rev 2 snapshot settles and unlocks delivery.
 	planV2 := planV1
 	planV2.Revision = 2
+	// Each digest includes its plan revision. Preserve the original manifest
+	// so that only the workspace evidence, not the plan itself, is stale.
+	manifestV2 := *planV1.RequirementManifest
+	planV2.RequirementManifest = &manifestV2
+	manifestV2.Digest, err = planV2.RequirementManifestDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
 	taskA = commitTaskPlanForStepBinding(t, fixtureA, planV2, "cross-overwrite-plan-v2")
 	runChildVerification(planV2, "child-verify-stale-snap", "call-verify-stale-snap", rev2, rev1Snapshot)
 	rejectedStale, err := store.SettleTaskPlanNode(ctx, app.TaskPlanNodeSettlement{
@@ -360,6 +368,9 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 
 	// Now re-verify against the actual overwritten rev 2 snapshot -> settles & completes cleanly!
 	rev2Snapshot := taskValidationWorkspaceSnapshotDigest(t, ctx, store.pool, workspaceID, rev2)
+	if rev2Snapshot == rev1Snapshot {
+		t.Fatal("independent overwrite did not change the workspace snapshot")
+	}
 	runChildVerification(planV2, "child-verify-rev2-fresh", "call-verify-rev2-fresh", rev2, rev2Snapshot)
 	settledRev2, err := store.SettleTaskPlanNode(ctx, app.TaskPlanNodeSettlement{
 		Task: taskA, PlanRevision: 2, PlanStepID: "verify",
@@ -368,6 +379,7 @@ input_revision=$4,workspace_checkpoint_revision=$4,context_digest=$5 WHERE id=$1
 	if err != nil || settledRev2.State != "succeeded" {
 		t.Fatalf("settling rev 2 with fresh verification = %+v, err=%v; want succeeded", settledRev2, err)
 	}
+	taskA = refreshPlanAttemptTask(t, fixtureA, taskA)
 	if err := tryCompleteTaskA("reverified-rev2"); err != nil {
 		t.Fatalf("Task A delivery after re-verifying rev 2 failed: %v", err)
 	}

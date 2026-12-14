@@ -336,6 +336,7 @@ VALUES ('p1234567',$1,'completion race test','http://127.0.0.1','test',decode(re
 	if err != nil || replayed {
 		t.Fatalf("accept initial completion-race message: replayed=%t err=%v", replayed, err)
 	}
+	prepareClassifierReceipt(t, ctx, pool, initialMessage.ID)
 	routeWorker, err := NewConversationRouteWorker(ConversationRouteWorkerOptions{Queue: store, Actions: store,
 		Models: conversationContextSteerRouteClassifier{}, WorkerID: "completion-gate-route-worker",
 		LeaseDuration: time.Minute, PollInterval: time.Millisecond, MaxConcurrent: 1, Logger: zap.NewNop()})
@@ -492,6 +493,7 @@ AND strpos(content,$2)>0`, submitted.Conversation.ID, "STALE COMPLETION RESULT")
 	if err != nil || replayed {
 		t.Fatalf("accept independent request during completion gate: replayed=%t err=%v", replayed, err)
 	}
+	prepareClassifierReceipt(t, ctx, pool, independentMessage.ID)
 	if found, err := routeWorker.RunOnce(ctx); err != nil || !found {
 		t.Fatalf("route independent request during completion gate: found=%t err=%v", found, err)
 	}
@@ -533,7 +535,7 @@ FROM conversation_messages message JOIN conversation_message_routes route ON rou
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		completed, err := store.GetTask(ctx, submitted.Task.ID, owner.ID)
+		completed, err := pollTaskDetails(ctx, store, submitted.Task.ID, owner.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -623,7 +625,7 @@ AND strpos(content,'服务端验收状态（当前修订）：')=0`, submitted.C
 	independentDeadline := time.NewTimer(45 * time.Second)
 	defer independentDeadline.Stop()
 	for {
-		completed, err := store.GetTask(ctx, independentTaskID, owner.ID)
+		completed, err := pollTaskDetails(ctx, store, independentTaskID, owner.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -780,6 +782,10 @@ func TestConversationSummaryDSHMainAndSideChatsContinueAfterLongHistoryRestart(t
 	if err != nil {
 		t.Fatal(err)
 	}
+	mainTools, err := app.NewMainConversationToolBroker(store, sealer)
+	if err != nil {
+		t.Fatal(err)
+	}
 	supervisors := make(map[string]*f01RecoveringNodeAccountSupervisor, len(conversationIDs)+1)
 	managerRunCancels := make(map[string]context.CancelFunc, len(conversationIDs)+1)
 	managerRunDone := make(map[string]<-chan struct{}, len(conversationIDs)+1)
@@ -841,7 +847,7 @@ func TestConversationSummaryDSHMainAndSideChatsContinueAfterLongHistoryRestart(t
 		}()
 		coordinator, err := NewCloudDSHConversationCoordinator(CloudDSHConversationCoordinatorOptions{
 			AccountRuntimes: manager, Models: gateway,
-			Checkpoints: checkpoints, MainAgentCheckpoints: mainAgentCheckpoints, SummaryStore: store,
+			Checkpoints: checkpoints, MainAgentCheckpoints: mainAgentCheckpoints, MainConversationTools: mainTools, SummaryStore: store,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -871,6 +877,11 @@ func TestConversationSummaryDSHMainAndSideChatsContinueAfterLongHistoryRestart(t
 		})
 		if err != nil || replayed {
 			t.Fatalf("accept conversation message %q: replayed=%t err=%v", clientID, replayed, err)
+		}
+		// Only this historical model response is a v1 direct New decision.
+		// Preserve the current main Agent protocol for the surrounding turns.
+		if content == conversationContextE2EHistoryTaskContent {
+			prepareClassifierReceipt(t, ctx, pool, message.ID)
 		}
 		routeDeadline := time.Now().Add(30 * time.Second)
 		for {

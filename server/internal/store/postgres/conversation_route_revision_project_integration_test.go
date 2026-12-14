@@ -71,6 +71,7 @@ VALUES ('p1234567',NULL,'project test','http://127.0.0.1','test',decode(repeat('
 		if err != nil {
 			t.Fatal(err)
 		}
+		useLegacyRouteDecisionFixture(t, store, message.ID)
 		claim, found, err := store.ClaimConversationRoute(ctx, "project-revision-router", time.Minute)
 		if err != nil || !found || claim.Message.ID != message.ID {
 			t.Fatalf("claim project route: found=%t err=%v", found, err)

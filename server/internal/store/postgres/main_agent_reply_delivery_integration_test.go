@@ -349,6 +349,9 @@ VALUES ($1::uuid,$2,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,2,true,1)`, f.instanceID,
 			return id
 		}
 		oldConversationMessage := enqueue(message.ConversationID, "blocked-conversation-followup")
+		// A classifier receipt has no new privacy generation to rotate to.
+		// It must stay blocked. Verify the current v2 path separately below.
+		useLegacyRouteDecisionFixture(t, f.store, oldConversationMessage)
 		if _, found, err := f.store.ClaimConversationRoute(ctx, "blocked-followup-worker", time.Minute); err != nil || found {
 			t.Fatalf("contaminated conversation dispatched a new turn: found=%t err=%v", found, err)
 		}
@@ -367,6 +370,13 @@ VALUES ($1::uuid,$2,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,2,true,1)`, f.instanceID,
 		if err != nil || !found || freshClaim.Message.ID != freshMessage ||
 			app.ConversationMainAgentIdentityForClaim(freshClaim).SessionID == identity.SessionID {
 			t.Fatalf("fresh conversation was blocked or reused the old session: found=%t err=%v", found, err)
+		}
+		replacementID := enqueue(message.ConversationID, "rotated-conversation-followup")
+		rotated, found, err := f.store.ClaimConversationRoute(ctx, "rotated-followup-worker", time.Minute)
+		if err != nil || !found || rotated.Message.ID != replacementID ||
+			rotated.MainAgentSessionGeneration <= claim.MainAgentSessionGeneration ||
+			app.ConversationMainAgentIdentityForClaim(rotated).SessionID == identity.SessionID {
+			t.Fatalf("new main Agent turn did not rotate the interrupted session: found=%t generation=%d err=%v", found, rotated.MainAgentSessionGeneration, err)
 		}
 		return
 	}

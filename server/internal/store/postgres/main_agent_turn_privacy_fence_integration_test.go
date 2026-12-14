@@ -105,7 +105,7 @@ func TestMainAgentTokenRevocationSerializesAndSurvivesRestore(t *testing.T) {
 	if _, err := f.store.pool.Exec(ctx, `UPDATE tokens SET revoked_at=NULL WHERE id=$1`, claim.Authorization.TokenID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.CheckExistingMainAgentTurnPrivacyFence(ctx, claim); !errors.Is(err, app.ErrMainAgentReplyAuthorizationChanged) {
+	if _, err := f.store.CheckExistingMainAgentTurnPrivacyFence(ctx, claim); !errors.Is(err, app.ErrMainAgentReplyPrivacyChanged) {
 		t.Fatalf("restored token reused the revoked fence: %v", err)
 	}
 	assertPrivacyRevocationBlocksRetry(t, f.store, claim, "token_authorization_changed")

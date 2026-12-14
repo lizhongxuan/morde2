@@ -151,7 +151,7 @@ func TestPostgresHarnessBindingSupersededOnRevision(t *testing.T) {
 func TestPostgresHarnessBindingRejectsChangedProjectWorkspaceResource(t *testing.T) {
 	ctx := context.Background()
 	fixture := newProjectRouteWorkspaceFixture(t)
-	claim := fixture.receive(t, "harness-binding-resource-001", fixture.digest)
+	claim := fixture.receiveVersion(t, "harness-binding-resource-001", fixture.digest, 1)
 	snapshot, err := fixture.attachment.store.LoadConversationRouteSnapshot(ctx, claim)
 	if err != nil {
 		t.Fatal(err)

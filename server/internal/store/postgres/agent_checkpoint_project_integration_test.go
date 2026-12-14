@@ -74,6 +74,7 @@ VALUES ('p1234567',NULL,'project test','http://127.0.0.1','test',decode(repeat('
 	if err != nil {
 		t.Fatal(err)
 	}
+	useLegacyRouteDecisionFixture(t, store, message.ID)
 	claim := func(want bool) app.ConversationRouteClaim {
 		t.Helper()
 		value, found, err := store.ClaimConversationRoute(ctx, "project-attachment-router", time.Minute)

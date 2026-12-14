@@ -180,20 +180,14 @@ func newOtherOwnerProjectBudgetTaskFixture(t *testing.T, base routeActionsTestFi
 		projectID, owner.ID); err != nil {
 		t.Fatalf("add second project budget owner as a project member: %v", err)
 	}
-	if _, err := store.pool.Exec(ctx, `INSERT INTO model_account_budgets(owner_id,token_limit,max_concurrent)
-VALUES ($1,300,10)`, owner.ID); err != nil {
-		t.Fatalf("set second owner model account budget: %v", err)
-	}
+	setProjectBudgetAccountLimit(t, store, owner.ID, 300)
 	token, err := store.GetTokenByID(ctx, testSessionTokenID(owner.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	conversation := createMainConversationForTest(t, store, owner.ID)
+	conversation := createProjectBudgetConversation(t, store, owner.ID, projectID)
 	fixture := routeActionsTestFixture{store: store, ownerID: owner.ID, conversation: conversation, instanceID: base.instanceID,
 		authorization: task.Authorization{Kind: string(identity.KindSession), TokenID: token.ID, Version: 1, ExpiresAt: &token.ExpiresAt}}
-	if _, err := store.pool.Exec(ctx, `UPDATE conversations SET project_id=$2 WHERE id=$1`, conversation.ID, projectID); err != nil {
-		t.Fatalf("attach second owner's conversation to shared project: %v", err)
-	}
 	claim := fixture.receive(t, "budget-multi-owner-"+owner.ID, "second owner's shared project Task",
 		app.ConversationRoutingInput{ProjectID: projectID})
 	snapshot, err := store.LoadConversationRouteSnapshot(ctx, claim)
@@ -209,13 +203,13 @@ VALUES ($1,300,10)`, owner.ID); err != nil {
 		t.Fatal(err)
 	}
 	claimed, found, err := store.ClaimNextTask(ctx, "budget-multi-owner-worker", time.Minute)
-	if err != nil || !found || claimed.ID != taskID || claimed.CurrentRevision == nil {
+	if err != nil || !found || claimed.ID != taskID || claimed.ProjectID != projectID || claimed.CurrentRevision == nil {
 		t.Fatalf("claim second owner's project Task: id=%s found=%t err=%v", claimed.ID, found, err)
 	}
 	checkpointDigest := sha256.Sum256([]byte("second owner shared-project checkpoint digest"))
-	if _, err := store.pool.Exec(ctx, `UPDATE tasks SET project_id=$2,budget_model_tokens=50000,agent_instance_id='agent-other-owner',
+	if _, err := store.pool.Exec(ctx, `UPDATE tasks SET budget_model_tokens=50000,agent_instance_id='agent-other-owner',
 agent_generation=1,agent_session_id='session-other-owner',agent_engine_version='engine',agent_profile_version='profile',
-	checkpoint_through_seq=0,checkpoint_digest=$3 WHERE id=$1`, taskID, projectID, checkpointDigest[:]); err != nil {
+	checkpoint_through_seq=0,checkpoint_digest=$3 WHERE id=$1 AND project_id=$2`, taskID, projectID, checkpointDigest[:]); err != nil {
 		t.Fatalf("initialize second owner's project Task checkpoint: %v", err)
 	}
 	if _, err := store.pool.Exec(ctx, `INSERT INTO task_agent_sessions(task_id,owner_id,session_id,checkpoint_through_seq,checkpoint_digest)

@@ -205,6 +205,7 @@ func TestConversationRouteInitialAttachmentIsDeliveredOnceAfterStartupRetry(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
+			useLegacyRouteDecisionFixture(t, f.store, message.ID)
 			for i, id := range ids {
 				if err := f.store.AssociateConversationMessageAttachment(ctx, principal, f.conversation.ID, message.ID,
 					slots[i], id, f.instanceID); err != nil {

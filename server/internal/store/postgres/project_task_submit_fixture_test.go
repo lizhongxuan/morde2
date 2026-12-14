@@ -23,8 +23,8 @@ func submitIndependentProjectTaskForTest(t *testing.T, ctx context.Context, stor
 	return store.SubmitTask(ctx, submission)
 }
 
-// routeProjectMessageForTest uses the production message receipt and routing
-// transactions while supplying the deterministic new-Task decision under test.
+// routeProjectMessageForTest exercises the legacy classifier’s deterministic
+// new-Task decision through the message receipt and routing transactions.
 func routeProjectMessageForTest(t *testing.T, ctx context.Context, store *Store, service *app.ProjectConversationService,
 	principal identity.Principal, projectID, conversationID, key, content string) app.TaskSubmissionResult {
 	t.Helper()
@@ -38,6 +38,7 @@ func routeProjectMessageForTest(t *testing.T, ctx context.Context, store *Store,
 	if err != nil || replay {
 		t.Fatalf("accept project message: replay=%t err=%v", replay, err)
 	}
+	useLegacyRouteDecisionFixture(t, store, message.ID)
 	claim, found, err := store.ClaimConversationRoute(ctx, "project-message-test-router", time.Minute)
 	if err != nil || !found || claim.Message.ID != message.ID {
 		t.Fatalf("claim project message: found=%t id=%s err=%v", found, claim.Message.ID, err)

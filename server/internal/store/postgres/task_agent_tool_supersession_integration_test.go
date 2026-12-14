@@ -279,10 +279,10 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'steer',$9)`, message.ID, fixture.task.ID, fixtur
 		t.Fatal(err)
 	}
 	defer closeProvider()
-	if _, err := provider.DownTo(ctx, 226); err != nil {
+	if _, err := provider.ApplyVersion(ctx, 227, false); err != nil {
 		t.Fatalf("roll back empty tool supersession migration: %v", err)
 	}
-	if err := Migrate(ctx, fixture.route.store.pool); err != nil {
+	if _, err := provider.ApplyVersion(ctx, 227, true); err != nil {
 		t.Fatalf("reapply tool supersession migration over claimed history: %v", err)
 	}
 	var claimedCheckpointThrough int64

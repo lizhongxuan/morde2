@@ -145,6 +145,7 @@ VALUES ('p2345678',$1,'other route test','http://127.0.0.1','test',decode(repeat
 	if err != nil {
 		t.Fatal(err)
 	}
+	useLegacyRouteDecisionFixture(t, f.store, message.ID)
 	claim, found, err := f.store.ClaimConversationRoute(ctx, "other-agent-route-worker", time.Minute)
 	if err != nil || !found || claim.Message.ID != message.ID {
 		t.Fatalf("claim other user's route: found=%t err=%v", found, err)

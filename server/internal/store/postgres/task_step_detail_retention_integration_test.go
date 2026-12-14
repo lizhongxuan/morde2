@@ -461,7 +461,7 @@ func TestTaskStepDetailRetentionMigrationPreservesReadState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeProvider()
-	if _, err := provider.DownTo(ctx, 307); err == nil || !strings.Contains(err.Error(), "cannot remove task step detail retention") {
+	if _, err := provider.ApplyVersion(ctx, 308, false); err == nil || !strings.Contains(err.Error(), "cannot remove task step detail retention") {
 		t.Fatalf("migration discarded retained detail read state: %v", err)
 	}
 	var retained bool

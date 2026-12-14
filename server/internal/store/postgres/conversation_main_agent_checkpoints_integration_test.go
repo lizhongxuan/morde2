@@ -218,9 +218,7 @@ WHERE service_instance_id=$1::uuid AND owner_id=$2 AND actor_id=$3 AND conversat
 }
 
 func conversationMainAgentCheckpointIdentity(claim app.ConversationRouteClaim) app.ConversationMainAgentIdentity {
-	return app.ConversationMainAgentIdentity{ServiceInstanceID: claim.ServiceInstanceID, OwnerID: claim.Message.OwnerID,
-		ActorID: claim.Message.ActorID, ConversationID: claim.Message.ConversationID,
-		AgentID: "main-agent-identity", Generation: 1, SessionID: "main-agent-session"}
+	return app.ConversationMainAgentIdentityForClaim(claim)
 }
 
 func TestConversationMainAgentCheckpointStoreRejectsOversizedCiphertext(t *testing.T) {

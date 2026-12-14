@@ -101,10 +101,7 @@ WHERE task_id=$1 AND owner_id=$2 AND agent_session_id=$3 AND through_seq=$4`,
 func createRevisionTaskFence(t *testing.T, fixture routeActionsTestFixture, projectID, tag string) app.ModelTaskFence {
 	t.Helper()
 	store, ctx := fixture.store, context.Background()
-	conversation := createMainConversationForTest(t, store, fixture.ownerID)
-	if _, err := store.pool.Exec(ctx, `UPDATE conversations SET project_id=$2 WHERE id=$1`, conversation.ID, projectID); err != nil {
-		t.Fatalf("attach revision Task conversation to project: %v", err)
-	}
+	conversation := createProjectBudgetConversation(t, store, fixture.ownerID, projectID)
 	claim := fixture.receiveInConversation(t, conversation.ID, "revision-task-client-"+tag,
 		"start budget revision fixture Task "+tag, app.ConversationRoutingInput{ProjectID: projectID})
 	snapshot, err := store.LoadConversationRouteSnapshot(ctx, claim)
@@ -120,14 +117,14 @@ func createRevisionTaskFence(t *testing.T, fixture routeActionsTestFixture, proj
 		t.Fatalf("read revision fixture Task ID: %v", err)
 	}
 	claimed, found, err := store.ClaimNextTask(ctx, "revision-worker-"+tag, time.Minute)
-	if err != nil || !found || claimed.ID != taskID || claimed.CurrentRevision == nil {
+	if err != nil || !found || claimed.ID != taskID || claimed.ProjectID != projectID || claimed.CurrentRevision == nil {
 		t.Fatalf("claim revision fixture Task %q: id=%q found=%t err=%v", tag, claimed.ID, found, err)
 	}
 	agentID, sessionID := "revision-agent-"+tag, "revision-session-"+tag
 	digest := sha256.Sum256([]byte("revision checkpoint " + tag))
-	if _, err := store.pool.Exec(ctx, `UPDATE tasks SET project_id=$2,budget_model_tokens=50000,
+	if _, err := store.pool.Exec(ctx, `UPDATE tasks SET budget_model_tokens=50000,
 agent_instance_id=$3,agent_generation=1,agent_session_id=$4,agent_engine_version='engine',
-agent_profile_version='profile',checkpoint_through_seq=0,checkpoint_digest=$5 WHERE id=$1`,
+agent_profile_version='profile',checkpoint_through_seq=0,checkpoint_digest=$5 WHERE id=$1 AND project_id=$2`,
 		taskID, projectID, agentID, sessionID, digest[:]); err != nil {
 		t.Fatalf("initialize revision fixture Task checkpoint: %v", err)
 	}

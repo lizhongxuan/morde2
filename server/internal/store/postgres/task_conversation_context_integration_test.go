@@ -101,7 +101,8 @@ func TestPostgresTaskConversationContextIncludesOnlyDeliveredMainAgentReplyStage
 	if _, err := f.store.ApplyPersonalMutation(ctx, principal, personalContentMutationForTest(t, f.ownerID, 851, preference, 0)); err != nil {
 		t.Fatalf("create preference used by main Agent: %v", err)
 	}
-	claim := f.receiveMainAgent(t, "main-agent-context-source-001", "Explain the verified result.", app.ConversationRoutingInput{ModelID: "p1234567"})
+	claim := privacyFenceTestClaim(t, f.store, f.instanceID, f.ownerID, f.ownerID, f.conversation.ID,
+		f.authorization, app.ConversationRoutingInput{ModelID: "p1234567"}, "main-agent-context-source-001")
 	preferences, err := app.LoadConversationRoutePersonalPreferences(ctx, claim, f.store)
 	if err != nil || len(preferences.Items) != 1 {
 		t.Fatalf("load main Agent preference: items=%d err=%v", len(preferences.Items), err)
@@ -112,7 +113,8 @@ func TestPostgresTaskConversationContextIncludesOnlyDeliveredMainAgentReplyStage
 	if _, err := f.store.pool.Exec(ctx, `UPDATE conversation_messages SET delivery_status='applied' WHERE id=$1`, claim.Message.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.pool.Exec(ctx, `UPDATE conversation_message_routes SET state='routed' WHERE message_id=$1`, claim.Message.ID); err != nil {
+	if _, err := f.store.pool.Exec(ctx, `UPDATE conversation_message_routes
+SET state='routed',lease_owner='',lease_expires_at=NULL WHERE message_id=$1`, claim.Message.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -123,6 +125,7 @@ func TestPostgresTaskConversationContextIncludesOnlyDeliveredMainAgentReplyStage
 	checkpointDigest := sha256.Sum256([]byte("checkpoint"))
 	sourceDigest := sha256.Sum256([]byte("verified source"))
 	receiptCiphertext := make([]byte, 29)
+	agent := app.ConversationMainAgentIdentityForClaim(claim)
 	if err := f.store.WithTx(ctx, func(tx pgx.Tx) error {
 		if err := insertMessage(ctx, tx, conversation.Message{ID: answerID, OwnerID: f.ownerID, ActorID: f.ownerID,
 			ConversationID: f.conversation.ID, Role: conversation.RoleAssistant, Content: answer,
@@ -130,12 +133,12 @@ func TestPostgresTaskConversationContextIncludesOnlyDeliveredMainAgentReplyStage
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO main_agent_reply_stages
-(stage_id,service_instance_id,owner_id,actor_id,conversation_id,message_id,session_id,agent_id,generation,authorization_version,
+(stage_id,service_instance_id,owner_id,actor_id,conversation_id,message_id,session_id,agent_id,agent_generation,authorization_version,
  checkpoint_through,checkpoint_digest,source_bytes,source_digest,state,next_chunk,total_bytes,chain_digest,next_evidence,last_evidence_event,
  final_observed,verified_receipt,next_delivery_chunk,next_delivery_batch,delivered_bytes)
-VALUES ($1,$2::uuid,$3,$3,$4,$5,'main_session_context','main_context',1,1,0,$6,15,$7,'delivered',1,$8,$9,1,1,true,$10,1,1,$8)`,
+VALUES ($1,$2::uuid,$3,$3,$4,$5,$11,$12,$13,$14,0,$6,15,$7,'delivered',1,$8,$9,1,1,true,$10,1,1,$8)`,
 			stageID, f.instanceID, f.ownerID, f.conversation.ID, claim.Message.ID, checkpointDigest[:], sourceDigest[:],
-			len(answer), answerHash[:], receiptCiphertext); err != nil {
+			len(answer), answerHash[:], receiptCiphertext, agent.SessionID, agent.AgentID, agent.Generation, claim.Authorization.Version); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO main_agent_reply_stage_deliveries

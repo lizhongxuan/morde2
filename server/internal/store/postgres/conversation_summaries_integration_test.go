@@ -1255,13 +1255,7 @@ func TestConversationSummaryMigrationRefusesDestructiveRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeProvider()
-	// Clear the later route-aggregation rollback guard so this test reaches the summary migration guard.
-	if _, err := f.store.pool.Exec(context.Background(), `UPDATE conversation_message_routes SET route_attempt=0,
-aggregation_state='settled',aggregation_deadline=aggregation_started_at
-WHERE message_id=ANY($1::text[])`, []string{prior.Message.ID, claim.Message.ID}); err != nil {
-		t.Fatalf("prepare legacy route receipts for summary rollback: %v", err)
-	}
-	if _, err := provider.DownTo(context.Background(), 174); err == nil || !strings.Contains(err.Error(), "cannot remove conversation compaction model call records") {
+	if _, err := provider.ApplyVersion(context.Background(), 175, false); err == nil || !strings.Contains(err.Error(), "cannot remove conversation compaction model call records") {
 		t.Fatalf("rollback with a persisted summary model call was allowed: %v", err)
 	}
 	var versionState, rawContent string
@@ -1300,6 +1294,7 @@ VALUES ('p2234567',$1,'summary source','http://127.0.0.1','test',decode(repeat('
 	if err != nil {
 		t.Fatal(err)
 	}
+	useLegacyRouteDecisionFixture(t, store, message.ID)
 	claim, found, err := store.ClaimConversationRoute(ctx, "summary-other-account-worker", time.Minute)
 	if err != nil || !found || claim.Message.ID != message.ID {
 		t.Fatalf("claim other account message: found=%t err=%v", found, err)
