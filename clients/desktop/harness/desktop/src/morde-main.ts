@@ -134,6 +134,7 @@ const zh = (app.getLocale() || "").toLowerCase().startsWith("zh");
 let mainWindow: BrowserWindow | null = null;
 let codexWindow: BrowserWindow | null = null;
 let pendingOverlayWindow: BrowserWindow | null = null;
+let pendingOverlayLoading: Promise<BrowserWindow | null> | null = null;
 let pendingNativeNotchProcess: ChildProcess | null = null;
 let pendingNativeNotchRestartTimer: NodeJS.Timeout | null = null;
 let pendingNativeNotchBuffer = "";
@@ -4556,7 +4557,19 @@ async function pendingOverlayTarget(): Promise<{ display: NotchDisplay; layout: 
 }
 
 async function ensurePendingOverlayWindow(): Promise<BrowserWindow | null> {
+  // A display change can request a new layout during loadFile. Wait until the
+  // renderer has installed its IPC listeners before showing or updating it.
+  if (pendingOverlayLoading) return pendingOverlayLoading;
   if (pendingOverlayWindow && !pendingOverlayWindow.isDestroyed()) return pendingOverlayWindow;
+  pendingOverlayLoading = createPendingOverlayWindow();
+  try {
+    return await pendingOverlayLoading;
+  } finally {
+    pendingOverlayLoading = null;
+  }
+}
+
+async function createPendingOverlayWindow(): Promise<BrowserWindow | null> {
   const win = new BrowserWindow({
     x: 0, y: 0, width: 40, height: 30, title: "Morde 待处理", show: false, frame: false, transparent: true,
     backgroundColor: "#00000000", resizable: false, movable: false, minimizable: false, maximizable: false,
@@ -4612,9 +4625,9 @@ async function positionPendingOverlay(show: boolean): Promise<boolean | null> {
     return false;
   }
   const win = await ensurePendingOverlayWindow();
-  if (generation !== pendingOverlayLayoutGeneration || !pendingOverlayShouldShow()) return null;
-  if (!win) return false;
-  if (!win.webContents.isDestroyed()) win.webContents.send("morde:pending-popover-state", true);
+  if (generation !== pendingOverlayLayoutGeneration || !pendingOverlayShouldShow() || !pendingOverlayExpanded) return null;
+  if (!win || win !== pendingOverlayWindow || win.isDestroyed() || win.webContents.isDestroyed()) return false;
+  win.webContents.send("morde:pending-popover-state", true);
   const bounds = panel;
   win.setBounds(bounds, false);
   win.setFocusable(pendingOverlayExpanded);

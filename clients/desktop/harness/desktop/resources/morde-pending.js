@@ -17,7 +17,10 @@
   const labelFor = (item) => item.kind === 'permission' ? '权限审批' : '需要回答';
   const safeText = (value, fallback) => typeof value === 'string' && value.trim() ? value.trim() : fallback;
 
+  const actionKeys = new WeakMap();
   function renderItems() {
+    const previousKey = actionKeys.get(document.activeElement);
+    let restore;
     list.replaceChildren();
     for (const item of snapshot.items) {
       const row = document.createElement('li');
@@ -25,6 +28,9 @@
       const button = document.createElement('button');
       button.className = 'item';
       button.type = 'button';
+      const key = JSON.stringify([item.bot_id, item.conversation_id, item.request_id]);
+      actionKeys.set(button, key);
+      if (previousKey === key) restore = button;
       button.setAttribute('aria-label', `${safeText(item.title, labelFor(item))}，${safeText(item.bot_name, `Bot ${item.bot_id.slice(0, 10)}`)}，${labelFor(item)}`);
       const dot = document.createElement('span');
       dot.className = 'item-dot';
@@ -47,6 +53,9 @@
       row.append(button);
       list.append(row);
     }
+    // A refresh can reorder or remove requests. Never focus a different
+    // authorization just because it inherited the previous row's position.
+    if (expanded && previousKey) (restore || close).focus();
   }
 
   function render() {
@@ -73,7 +82,7 @@
     renderItems();
   }
 
-  function setExpanded(value) {
+  function setExpanded(value, notify = true) {
     expanded = value;
     surface.classList.toggle('is-expanded', expanded);
     surface.classList.toggle('is-collapsed', !expanded);
@@ -81,7 +90,7 @@
     panel.hidden = !expanded;
     launch.setAttribute('aria-expanded', String(expanded));
     if (expanded) close.focus(); else launch.focus();
-    void bridge.setPendingPopoverExpanded(expanded);
+    if (notify) void bridge.setPendingPopoverExpanded(expanded);
   }
 
   async function refresh() {
@@ -110,14 +119,7 @@
   });
   bridge.onPendingActions((next) => { if (next && typeof next === 'object') { snapshot = next; render(); } });
   bridge.onPendingPopoverExpanded((value) => {
-    if (Boolean(value) !== expanded) {
-      expanded = Boolean(value);
-      surface.classList.toggle('is-expanded', expanded);
-      surface.classList.toggle('is-collapsed', !expanded);
-      launch.hidden = expanded;
-      panel.hidden = !expanded;
-      launch.setAttribute('aria-expanded', String(expanded));
-    }
+    if (Boolean(value) !== expanded) setExpanded(Boolean(value), false);
   });
   render();
 })();

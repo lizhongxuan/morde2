@@ -52,11 +52,33 @@ async function main() {
     app = await _electron.launch({ executablePath, args: [join(root, 'clients/desktop/harness/desktop'), '--no-sandbox', '--force-renderer-accessibility', '--enable-logging=stderr'],
       env: { ...process.env, MORDE_TEST_USER_DATA: profile, MORDE_TEST_PORTAL_ASSETS: join(root, 'web/portal/dist'), NODE_DISABLE_COMPILE_CACHE: '1' }, timeout: 30000 });
     const login = await app.firstWindow();
-    await login.locator('#origin').fill(origin);
-    await login.locator('#name').fill('fixture');
-    await login.locator('#password').fill('fixture');
-    await login.locator('#login-form').evaluate((form) => form.requestSubmit());
-    await login.waitForTimeout(2500);
+    await login.waitForFunction(() => typeof document.querySelector('#login-form')?.onsubmit === 'function');
+    await login.locator('#login-form').evaluate((form, url) => {
+      form.querySelector('#origin').value = url;
+      form.querySelector('#name').value = 'fixture';
+      form.querySelector('#password').value = 'fixture';
+      form.requestSubmit();
+    }, origin);
+    await login.waitForFunction(() => document.querySelector('#login')?.hidden &&
+      document.querySelector('#connecting-page')?.hidden && document.querySelector('#offline-page')?.hidden);
+    const relayout = process.argv.includes('--layout-during-open');
+    if (relayout) {
+      // Simulate the OS reporting a display change while the panel is still
+      // loading. Do not modify the real display or the user's preferences.
+      await app.evaluate(({ BrowserWindow, screen }) => {
+        globalThis.notchRaceProbe = { triggered: false, premature: false };
+        const load = BrowserWindow.prototype.loadFile;
+        BrowserWindow.prototype.loadFile = async function (path, ...args) {
+          if (path.endsWith('/morde-pending.html')) {
+            BrowserWindow.prototype.loadFile = load;
+            screen.emit('display-metrics-changed', {}, screen.getPrimaryDisplay(), ['bounds']);
+            await new Promise(resolveDelay => setTimeout(resolveDelay, 500));
+            globalThis.notchRaceProbe = { triggered: true, premature: this.isVisible() };
+          }
+          return load.call(this, path, ...args);
+        };
+      });
+    }
     const placement = await app.evaluate(({ screen }) => screen.getAllDisplays().filter((item) => item.internal).map((item) => ({
       id: item.id, internal: item.internal, bounds: item.bounds,
     })));
@@ -108,11 +130,13 @@ async function main() {
     `, String(Number(panel.X) + Number(panel.Width) / 2), String(Number(panel.Y) + Number(panel.Height) / 2)], { stdio: 'ignore' });
 
     let overlay;
-    for (let attempt = 0; attempt < 240; attempt++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
       overlay = (await app.windows()).find((page) => page.url().endsWith('/morde-pending.html'));
       if (overlay) break;
       await new Promise((resolveWait) => setTimeout(resolveWait, 250));
     }
+    if (relayout) assert.deepEqual(await app.evaluate(() => globalThis.notchRaceProbe),
+      { triggered: true, premature: false }, 'a layout change must not reveal a partially loaded panel');
     assert.ok(overlay, 'clicking the native notch icon should open the compact Morde pending list');
     assert.equal(await overlay.locator('#launch img').count(), 1);
     assert.equal(await overlay.locator('#badge').textContent(), '2');
@@ -139,16 +163,31 @@ async function main() {
     await overlay.evaluate(() => window.mordePending.refreshPendingActions());
     await overlay.locator('#badge').filter({ hasText: '2' }).waitFor({ timeout: 5000 });
     assert.equal(await overlay.locator('.item').count(), 2);
-    await overlay.locator('.item').nth(1).click();
-    await login.waitForTimeout(1200);
-    const urls = await app.evaluate(({ webContents }) => webContents.getAllWebContents().map((content) => content.getURL()));
-    const assistantURL = urls.find((value) => value.includes('/assistant?'));
+    if (relayout) {
+      await overlay.waitForFunction(() => document.activeElement?.id === 'close', null, { timeout: 5000 });
+      await overlay.keyboard.press('Tab');
+      await overlay.keyboard.press('Tab');
+      await overlay.locator('.item:focus').filter({ hasText: 'Beta' }).waitFor({ timeout: 5000 });
+      pending.reverse();
+      await overlay.evaluate(() => window.mordePending.refreshPendingActions());
+      await overlay.locator('.item').first().filter({ hasText: 'Beta' }).waitFor({ timeout: 5000 });
+      assert.match(await overlay.locator('.item:focus').innerText({ timeout: 5000 }), /Beta/);
+      await overlay.keyboard.press('Enter');
+    } else {
+      await overlay.locator('.item').nth(1).click();
+    }
+    let assistantURL;
+    for (let attempt = 0; attempt < 100 && !assistantURL; attempt++) {
+      assistantURL = await app.evaluate(({ webContents }) => webContents.getAllWebContents()
+        .map((content) => content.getURL()).find((value) => value.includes('/assistant?')));
+      if (!assistantURL) await new Promise(resolveDelay => setTimeout(resolveDelay, 100));
+    }
     assert.ok(assistantURL, 'the selected request should open the Assistant deep link');
     const parsed = new URL(assistantURL);
     assert.equal(parsed.searchParams.get('bot'), 'b7654321');
     assert.equal(parsed.searchParams.get('conversation'), 'c7654321');
     assert.equal(parsed.searchParams.get('request'), 'r7654321');
-    process.stdout.write(`PASS real Electron: native icon bounds ${panel.X},${panel.Y} ${panel.Width}x${panel.Height}; two-Bot badge, service refresh to 1/0, outage ! and recovery, compact list, exact request deep link\n`);
+    process.stdout.write(`PASS real Electron: layout-during-open=${relayout}, native icon bounds ${panel.X},${panel.Y} ${panel.Width}x${panel.Height}; two-Bot badge, service refresh to 1/0, outage ! and recovery, compact list, exact request deep link\n`);
 
   } finally {
     await app?.close().catch(() => {});

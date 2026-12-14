@@ -74,3 +74,37 @@ test('pending overlay reports offline status and retry accessibly', () => {
   assert.equal(elements.get('retry').hidden, false);
   assert.equal(elements.get('launch').attributes.get('aria-label'), 'Morde，待处理数量暂不可用。打开待处理列表。');
 });
+
+test('native opening focuses close, and refresh retains only the exact pending request', () => {
+  const elements = new Map(['surface', 'launch', 'panel', 'badge', 'count', 'status', 'items', 'more', 'retry', 'close']
+    .map((id) => [id, new Element()]));
+  const document = {
+    getElementById: (id) => elements.get(id),
+    createElement() {
+      const child = new Element();
+      child.focus = () => { this.activeElement = child; };
+      return child;
+    },
+    addEventListener() {},
+  };
+  for (const element of elements.values()) element.focus = () => { document.activeElement = element; };
+  let refresh, open;
+  const bridge = {
+    onPendingActions(listener) { refresh = listener; },
+    onPendingPopoverExpanded(listener) { open = listener; },
+    setPendingPopoverExpanded() { assert.fail('native expansion must not be echoed back'); },
+  };
+  vm.runInNewContext(readFileSync(new URL('../resources/morde-pending.js', import.meta.url), 'utf8'), { window: { mordePending: bridge }, document });
+  const first = { bot_id: 'bot-a', conversation_id: 'one', request_id: 'shared', title: 'A' };
+  const second = { ...first, bot_id: 'bot-b', title: 'B' };
+  const update = (items) => refresh({ state: 'ready', pending_count: items.length, items });
+  const row = (i) => elements.get('items').children[i].children[0];
+  update([first, second]);
+  open(true);
+  assert.equal(document.activeElement, elements.get('close'));
+  row(1).focus();
+  update([second, first]);
+  assert.equal(document.activeElement, row(0));
+  update([first]);
+  assert.equal(document.activeElement, elements.get('close'));
+});
