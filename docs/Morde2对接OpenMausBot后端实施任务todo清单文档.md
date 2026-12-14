@@ -1,12 +1,38 @@
 # Morde2 对接 OpenMausBot 后端实施任务 TODO
 
-**2026-12-14 开发与回归 · 实施中**　[任务执行过程](#task-timeline) · [四项优先任务](#priority-verification) ·　[设计方案与逐页差异](Morde2客户端对接OpenMausBot后端设计.md#pc-design) · [PC 交互稿](Morde2-PC端功能设计稿.html#chat) · [接口定义](../server/openapi/portal.yaml) · [历次记录](#evidence)
+**2026-12-15 开发与回归 · 实施中**　[任务执行过程](#task-timeline) · [四项优先任务](#priority-verification) ·　[设计方案与逐页差异](Morde2客户端对接OpenMausBot后端设计.md#pc-design) · [PC 交互稿](Morde2-PC端功能设计稿.html#chat) · [接口定义](../server/openapi/portal.yaml) · [历次记录](#evidence)
 
-**最新进展**　[T08](#t08) 任务详情可查看[执行过程](Morde2-PC端功能设计稿.html#task-trace)，按次筛选工具调用和展开回执。[工作区侧栏](Morde2-PC端功能设计稿.html#task-trace-panel) 同步支持，聊天正文保持独立。详见[测试记录及范围](#task-timeline)。
+**最新进展**　[本轮验证与缺口](#release-verification) · [任务执行过程](#task-timeline) · [此前四项优先验证](#priority-verification)。本轮完成 [T05](#t05) 对话操作、[T08](#t08) 受管委派和指定停止、[T11](#t11) 计划时钟与重启恢复。PC 与必要服务端共 16 项，含单列的 T07a，已通过 8 项。另有 T06 iOS 延期。
 
-**四项优先任务只验 PC 与必要服务端。** [T07](#t07) 的审批、追问、已处理回查和精确停止通过本地分层验收。[T08](#t08) 已验证真实委派的读取和展示，受管模型的子轮次授权及 PC 停止委派仍待接入。[T02](#t02) 已验证冷启动轮换，[T10](#t10) 已验证读取与撤权对账。两项仍需隔离执行环境。集成首跑 47/48 个包通过，发生超时的 Worker 包已独立复测通过。详见[四项验证与升级要求](#priority-verification)。
+**尚不能整体交付。** [T02](#t02) 与 [T10](#t10) 缺系统隔离、真实 Host 与高权限执行验证。[T13](#t13) 共享 Bot、[T09](#t09) 项目 Bot 预算、[T12](#t12) 完整设置授权及 [T14](#t14) 产物与语音仍有缺口。[T07a](#t07a) 与 [T16](#t16) 仍需设备及外部沙箱。下方记录按轮次保留，当前状态以任务勾选和本轮验证为准。
 
-**此前进度**　[T01](#t01) 新项目启动、[T03](#t03) 多 Bot 与多会话映射已按本地验收范围通过，[T15](#t15) 仅完成旧接入移除。[T04](#t04) 完成消息恢复的分层验证。两个合成账号走 PC 登录页，已核对两 Bot、四会话、五笔结算及退出和重启后的回复。[上一轮本地集成检查](#integration-blockers) 已通过，外部 OpenSandbox 未测，T16 整体验收仍在进行。尚未证明 [T02](#t02) 同系统账号下的进程隔离，写入、终端与界面操作继续关闭。T06 延期。未勾选项以各自验收条件为准。
+<a id="release-verification"></a>
+
+## 2026-12-14 至 12-15 · release 本地验证
+
+基线 `d5a32793`，本轮代码 `140f3b18`，直接提交至本地 `release`。仅改本仓 PC、必要服务端和仓内 OpenMausBot 后端适配。外部源码仓未改动。新库应用迁移 [00376](../server/migrations/00376_openmausbot_conversation_actions.sql)、[00377](../server/migrations/00377_openmausbot_coordination_turns.sql)、[00378](../server/migrations/00378_openmausbot_message_delegation.sql) 后启动同版 Portal 和受管进程。原偏好不自动授权，旧消息默认不允许委派。日志在本机 `.local/morde2-test/`，仅含本地合成测试证据。
+
+| 场景 | 实测和判据 | 证据 |
+| --- | --- | --- |
+| 受管实例联调 | 临时 PostgreSQL、本地模型替身、真实 OpenMausBot 进程，Go 竞态检测下 15/15 通过，覆盖目录兼容、仅文本模型和执行期间撤销工具权限。桌面用同一 Mac 上 3 个独立安装目录、两个合成用户、两个 Bot 和四个会话，5 次受理对应 5 笔结算。断线、丢回执、重启、偏好和分支复查通过 | [桌面联调](../server/internal/gateway/openmausbot_model_gateway_e2e_test.go)、`release-connected.log` |
+| 委派和额度 | 发送端离线后两子任务各自交回报告，主 Bot 收到唤醒。两次主调用、两次子调用及一次唤醒共 5 笔。移除协作者或归档后再恢复，旧消息仍无权调用。余额不足时 429，未派发、未扣费 | [委派测试](../server/internal/gateway/openmausbot_coordination_e2e_test.go)、`release-connected.log` |
+| 指定停止与详情 | 另一组实机使用本地合成 CLI，成功、仅停止所选子任务、单项失败均通过。取消确认不执行，过期及重复停止被拒绝，另一子任务完成。重连后核对两条任务的工具记录与回执。过程展示限上游已持久化、能关联且允许展示的内容 | [委派实机](../server/internal/gateway/openmausbot_delegation_e2e_test.go)、`finish-pc-trace2.log` |
+| 计划与恢复 | 实际时钟触发、上海时区日程、暂停、旧版本拒绝、手动请求重放、停机错过触发后无客户端冷恢复、重复扫描验证通过。一次运行仅有一笔结算、一条任务和一条站内通知。外部推送未测 | [时钟测试](../server/internal/gateway/openmausbot_routine_e2e_test.go)、`release-connected.log` |
+| PC 与非 Bot | PC 构建、ESLint、96 个文件 1,691 项测试通过。构建仍提示较大分块。实际 Electron 加合成接口（`portal-CnU674ct.js`）通过 13 个视口、同意委派、文件引用及权限撤销。桌面 337 项、同步 55 项、平台 47 项通过，合计 439 项。未在第二台物理设备上验收 | `release-web-*.log`、`release-panel.log`、`t16-desktop-final.log`、`t16-sync.log`、`t16-platform.log` |
+| 后端回归 | 最终迁移版临时 PostgreSQL 的 `OpenMausBot` 专项 39 项通过（含竞态检测）。上游技能和记忆 90 项、服务端 TypeScript 检查通过 | `final-bot-pg.log`、`release-skills.log`、`release-upstream-ts.log` |
+
+服务端 `make lint` 无问题，`make test` 和 `make race` 各通过 48 个包，`make cover` 语句覆盖率 44.1%。`make generate` 和 `npm run generate:api` 再生成前后内容一致。见 `final-go-*.log` 和 `release-generated.log`。
+
+**集成检查的版本范围**　开发期间首次编译遇到并行接线未完成，修正后重跑。迁移至 00376 的中间轮次中，PostgreSQL 包通过，Worker 的 `TestCloudDSHCompletionRaceRecoversPendingSteerOnSameSession` 在等待独立任务结束时超时。最终代码使用新临时库单独连续复验 3/3 通过，未放宽超时和断言。见 `finish-it.log`、`finish-it2.log`、`release-steer.log`。
+
+另一次在权限修复前已启动的全库检查中，Worker 通过，PostgreSQL 包的 `TestOpenMausBotResourceProjectBoundary`、`TestOpenMausBotResourceCapabilityRequiresActiveOwnerAndProfile` 失败。补齐个人作用域、活动用户和 Bot 校验后，两项均在竞态专项和最终全库中通过。见 `finish-it3.log` 和 `final-bot-pg.log`。
+
+**最终集成结果 · 2026-12-15 00:02（上海）**　在代码 `140f3b18` 上使用全新临时 PostgreSQL 和迁移至 00378 的结构执行 `make it`，退出码 0，48 个包通过。PostgreSQL 包 1,419.031 秒，Worker 包 595.475 秒。外部 OpenSandbox 未配置，自动跳过，不能据此验收 T10、T13 或 T16。见 `release-it.log`。
+
+**驱动边界**　按[受管配置](../runtime/openmausbot/server/config.ts)和[上游目录](../runtime/openmausbot/server/instance-fleets.ts)核对。仅 `openai-compat` 的 `morde` 实例经本地模型网关验收。其余同名直连实例不启用。下列驱动均未接入受管计费，不能借用个人模型凭据。
+
+- `antigravityAgent`、`claudeAgent`、`clineAgent`、`codex`、`commandCodeAgent`、`copilotAgent`、`deepseekAgent`、`devinAgent`、`droidAgent`、`grokAgent`、`grokBuild`、`hermesAgent`、`kimiAgent`、`kiroAgent`、`minimaxCodeAgent`、`mistralVibeAgent`、`museCode`、`ompAgent`、`opencodeGo`、`piAgent`、`qwenAgent`。
+- `cerebras`、`greenference`、`grok`、`groq`、`meta`、`minimax`、`mistral`、`modelgo`。
 
 <a id="pc-alignment"></a>
 
@@ -16,12 +42,12 @@
 
 | 优先级与归属 | 对照样例与当前差距 | 下一步与验收判据 |
 | --- | --- | --- |
-| 复验 · [T05](#t05) [T16](#t16) | P1–P8 [主界面](Morde2-PC端功能设计稿.html#chat)。实机已核对八个入口、计划子导航、单一新建入口、工作区和 13 个视口 | 继续检查协作与分支、输入法、字体缩放、长标题和冷启动。任务侧栏、会话列与消息列按设计方案第 3 节量取 |
+| 复验 · [T05](#t05) [T16](#t16) | P1–P8 [主界面](Morde2-PC端功能设计稿.html#chat)。实机已核对八个入口、计划子导航、单一新建入口、工作区和 13 个视口 | 协作与分支已通过桌面联调。继续检查输入法、字体缩放、长标题和冷启动。任务侧栏、会话列与消息列按设计方案第 3 节量取 |
 | 复验 · [T03](#t03) [T05](#t05) | P1 [加载](Morde2-PC端功能设计稿.html#loading) / [首次创建](Morde2-PC端功能设计稿.html#empty) / [Bot 失败](Morde2-PC端功能设计稿.html#bot-error)。已区分空集合和错误，503 可就地恢复 | 新账号首登、创建和切换已实测。翻页及并发重试另有数据库用例，仍需在 PC 长列表复验 |
 | 复验 · [T04](#t04) [T05](#t05) | P1 [发送未知](Morde2-PC端功能设计稿.html#send-unknown)。已验证回执常显、双 Bot 草稿和四个会话分别发送，重试沿用原消息身份 | 受理前断线、双窗口重试、回执丢失、退出和重启已联调。队列满、503 与事件缺口使用本机合成接口复验 |
-| 联调 · [T07](#t07) [T08](#t08) | P2 [任务](Morde2-PC端功能设计稿.html#tasks) / [无权](Morde2-PC端功能设计稿.html#task-denied) / [旧快照](Morde2-PC端功能设计稿.html#task-stale) / P5 [待处理](Morde2-PC端功能设计稿.html#inbox)与[回查](Morde2-PC端功能设计稿.html#approval-unknown)。组件测试已覆盖运行中、已结束和待核实的 6/3/1 → 2/1/0 | 追问和按消息停止已通过受管实例验证。委派报告和回执已在 PC 回查，仍需验证受管子轮次授权及 PC 指定停止。403 清理旧数据，临时失败标注快照时间 |
-| 联调 · [T11](#t11) [T16](#t16) | P6 [监控失败](Morde2-PC端功能设计稿.html#monitor-error) / [定时计划](Morde2-PC端功能设计稿.html#automation)。新建计划卡住的问题已修复，实机验证就地重试、创建、暂停、启用、手动运行与通知 | 复验实际时钟触发、时区、进程重启和通知去重 |
-| 联调 · [T09](#t09) [T12](#t12) | [P3 Bot](Morde2-PC端功能设计稿.html#bots)、[P8 设置](Morde2-PC端功能设计稿.html#settings) 已补齐默认模型写入和读回。PC 实测切换后刷新、另一 Bot 不变、403 恢复原选择 | 新请求已逐笔核对模型和结算。仍需验证切换时的在途请求、预算上限及连续撤权。无写入能力时仍为只读 |
+| 联调 · [T07](#t07) [T08](#t08) | P2 [任务](Morde2-PC端功能设计稿.html#tasks) / [无权](Morde2-PC端功能设计稿.html#task-denied) / [旧快照](Morde2-PC端功能设计稿.html#task-stale) / P5 [待处理](Morde2-PC端功能设计稿.html#inbox)与[回查](Morde2-PC端功能设计稿.html#approval-unknown)。组件测试已覆盖运行中、已结束和待核实的 6/3/1 → 2/1/0 | 追问和按消息停止已通过受管实例验证。委派报告和回执已在 PC 回查，已分层验证受管子轮次授权及 PC 指定停止。403 清理旧数据，临时失败标注快照时间 |
+| 联调 · [T11](#t11) [T16](#t16) | P6 [监控失败](Morde2-PC端功能设计稿.html#monitor-error) / [定时计划](Morde2-PC端功能设计稿.html#automation)。新建计划卡住的问题已修复，实机验证就地重试、创建、暂停、启用、手动运行与通知 | 实际时钟、时区、重启及站内通知去重已通过。外部推送待验 |
+| 联调 · [T09](#t09) [T12](#t12) | [P3 Bot](Morde2-PC端功能设计稿.html#bots)、[P8 设置](Morde2-PC端功能设计稿.html#settings) 已补齐默认模型写入和读回。PC 实测切换后刷新、另一 Bot 不变、403 恢复原选择 | 新请求已逐笔核对模型和结算。已验证切换期间在途请求、个人预算及撤权。项目 Bot 预算待验。无写入能力时仍为只读 |
 | 阻塞 · [T02](#t02) [T10](#t10) | P7 [授权](Morde2-PC端功能设计稿.html#permissions)。已有策略不等于工具具备执行条件 | 验证换用户、换 Bot、切换电脑与工作区、版本冲突、撤销期间的在途操作。只读路径按次校验。未隔离的写入、终端、界面操作前后端均拒绝 |
 | 专项 · [T07a](#t07a) [T13](#t13) [T14](#t14) | P4、P5、P7 [刘海](Morde2-PC端功能设计稿.html#notch)、[项目](Morde2-PC端功能设计稿.html#projects)与[文件](Morde2-PC端功能设计稿.html#resources) | 真机验收单图标、角标、无刘海回退、断线与深链。共享、技能、附件、产物、语音等逐项检查能力门禁。未开放项清楚说明，不能靠禁用就勾选完整功能 |
 
@@ -40,7 +66,7 @@
 
 <a id="task-timeline"></a>
 
-### 2026-12-14 · T08 任务执行过程
+### 2026-12-14 · T08 任务执行过程（此前验证）
 
 - 打开「任务」或对话工作区中的任务列表，选择任务进入「执行过程」。默认展示最近 12 条，展开更早记录可回看到本次任务起点。「仅看工具」显示可见调用次数，展开单条查看结果、时间、可用的操作对象和片段大小。运行中每 10 秒刷新，可手动重新读取。
 - [上游分页](../runtime/openmausbot/server/host/message-pages.ts) 每页最多 200 条。[服务端](../server/internal/app/openmausbot_task_timeline.go) 从当前账号的任务列表反查 Bot 和线程，沿当前分支回溯最多 10 页。缺页或委派起点不明时标记记录不完整。无关联线程的计划只列已知起止信息。工具无回执时保留未知结果。时间线不展示原始参数、输出或未落库的实时片段。
@@ -51,7 +77,7 @@
 
 <a id="priority-verification"></a>
 
-### 2026-12-14 四项优先任务复验
+### 2026-12-14 早期四项优先任务复验（迁移至 00375 时）
 
 本地 `release` 从 `2edf8d2c` 开始。实例管理 `4e79be70`，资源执行 `3b744cbd`，审批与委派 `b2287896`。PC 使用实际 `morde-pc 0.1.0` 和 `portal-KuLQQA6N.js`，默认缩放，布局回归覆盖 13 个窗口尺寸。具体尺寸与上一轮一致。本次使用全新临时数据、本地模型替身和隔离账号。日志只存放在本机 `.local/morde2-test/`。
 
@@ -125,12 +151,18 @@ MORDE_OPENMAUSBOT_REAL_DB_E2E=1 MORDE_OPENMAUSBOT_PC_E2E=1 MORDE_OPENMAUSBOT_MOD
 | --- | --- | --- |
 | `GET/POST /api/bots`，`GET/PATCH/DELETE /api/bots/{botId}` | **已实现本地 API**。列出、创建、查看、修改及删除本人有权管理的 Bot；创建携带名称和幂等键，返回 Morde Bot ID 与状态。受管实例缺已验证文本模型时，新请求在预留前返回 409 和 `details.reason=bot_text_model_required`，原成功请求仍能按幂等键回查。删除会拒绝仍有未完成工作的目标；越权或目标不存在不泄露其他账号信息。 | T03、T05 |
 | `GET/POST /api/bots/{botId}/conversations`，及单会话 GET/PATCH/DELETE | **已实现本地 API**。每个 Bot 可有多个稳定的 Morde 会话 ID，映射到该用户隔离实例中的上游线程；列表、创建和修改均按 Bot/用户校验。 | T03、T05 |
-| `GET/POST /api/bots/{botId}/conversations/{conversationId}/messages` | **已实现本地 API**。GET 分页返回上游消息投影和 Morde 投递状态；POST 持久受理客户端消息 ID 与幂等键，返回 `202` 和 accepted/queued/unknown 状态，不把受理当完成；相同身份改内容返回冲突。PC IndexedDB 发件箱已按账号作用域接入；完整 PC 断线恢复仍待验收。 | T04、T05 |
+| `GET/POST /api/bots/{botId}/conversations/{conversationId}/messages` | **已实现本地 API**。GET 分页返回上游消息投影和 Morde 投递状态；POST 持久受理客户端消息 ID 与幂等键，返回 `202` 和 accepted/queued/unknown 状态，不把受理当完成；相同身份改内容返回冲突。PC IndexedDB 发件箱已按账号作用域接入；本机 PC 断线恢复已分层验收。 | T04、T05 |
 | `GET /api/bots/{botId}/conversations/{conversationId}/events` | **已实现本地 API**，仅发该线程的 ready/changed/ping 提示；不泄露上游事件 payload。断线、游标缺口或不可续传时客户端须重读消息与状态，撤权后关闭流。 | T04、T08 |
 | `GET /api/bots/{botId}/conversations/{conversationId}/requests/{requestId}`；`POST .../requests/{requestId}/responses`；`POST /api/bots/{botId}/conversations/{conversationId}/stop` | **已实现本地 API**。详情返回账号和请求绑定的 `revision`。提交示例 `{"revision":"<详情中的64位十六进制值>","behavior":"answer","message":"仅整理本地资料"}`。授权用 `allow` 或 `deny`，省略 `message`。版本缺失或格式错误返回 400，内容变化或已处理返回 409。202 后按原请求回查。停止绑定 `client_message_id` 与上游活动轮次，受管实例联调通过。 | T07、T08 |
 | `GET /api/bot-tasks/timeline?bot_id={bot_id}&task_id={id}` | 只读，传同一列表行的 Bot 和任务标识。返回 `items`、`linked`、`truncated` 及原 Bot 和任务标识。无权、对象不一致或来源异常时隐藏旧记录。参数、示例与信息范围见[设计方案第 4 节](Morde2客户端对接OpenMausBot后端设计.md)。 | T08 |
 | `GET /api/bot-tasks` | 已有账号投影。`bot_id` 可选，`limit` 默认 50、最多 100，`cursor` 绑定筛选。`items / as_of / history_window_days / has_more / next_cursor / truncated` 分别表示本页、快照时间、历史窗口、后续页及来源截断。重连从首屏对账。能核对来源的委派行同时返回 `main_bot_id`、`main_conversation_id` 和 `delegation_id`，报告与回执按需读取。末页兼容省略 `next_cursor`。 | T08 |
-| `GET /api/bots/{id}/conversations/{conversation_id}/delegated-tasks` | 已有只读委派明细。按授权映射查 `delegation_id`、状态一致性、报告、核验与回执。禁止把列表 `id` 或原始线程 ID 当作委派 ID。缺关联则收起对应操作。 | T07、T08 |
+| `GET /api/bots/{id}/conversations/{conversation_id}/delegated-tasks` | 返回委派明细及符合条件时的 `can_stop / stop_guard`。按授权映射查 `delegation_id`、状态一致性、报告、核验与回执。禁止把列表 `id` 或原始线程 ID 当作委派 ID。缺关联则收起对应操作。 | T07、T08 |
+| `POST /api/bots/{id}/conversations/{conversation_id}/delegated-tasks/stop` | 从最新明细取 `delegation_id / collaborator_bot_id / stop_guard`。服务端重验本人、任务控制权限、主子映射与活动轮次。204 后刷新，不凭列表行或旧回执判断已停止。 | T08 |
+| `GET /api/bots/{id}/conversation-preferences`、`PATCH …/conversations/{conversation_id}/preferences`、`POST …/conversations/{conversation_id}/forks` | 偏好含 `mark`（none、pinned、archived）和 `participant_bot_ids`（至多 16）。从当前分支最近已完成文本分支，需 `Idempotency-Key`。首次 201，重放 200，结果未知时不重复创建。 | T05 |
+| `POST …/conversations/{conversation_id}/messages` 的 `delegated_bot_ids` | 每次发送明示选 1–4 个候选 Bot，需 `openmausbot_delegation_write` 和支持工具的模型。实际委派由运行时决定。不能与文件引用同发。省略即不授权。 | T08 |
+| `POST /api/model/v1/openmausbot/coordination-capability` 和 `…/routine-capability` | 仅受管实例经本地桥接调用。子任务、主 Bot 唤醒及计划分别验证轮次和归属，独立结算。PC 不接收这些凭据。 | T08、T09、T11 |
+| `PATCH /api/bots/{id}/memory-mode`、`PATCH /api/bots/{id}/private-skills/{name}` | 传 `enabled`，技能另需摘要返回的 `revision`。只操作当前 Bot，操作后重读摘要，冲突先刷新。 | T12 |
+| `POST /api/bots/{id}/conversations/{conversation_id}/workspace-files` | `host_id / workspace_id` 列出授权快照，续页带 `after / revision`，预览带完整 `file`。单个 UTF-8 文件最多 40 KiB。发送消息仅带 `workspace_file` 引用，受理及执行须重验。 | T14 |
 | `GET /api/bot-requests` | 已有待决投影。`limit` 默认 20、最多 50，`cursor` 原样续传。总量读 `pending_count`，点击按原对象回查。与既有平台审批分来源去重，不能相加未读通知。 | T07、T07a |
 | `/api/projects/{id}/conversations…` | 现有平台会话不能证明 Bot 项目接入。成员、发言人、项目实例与审计补齐前，`openmausbot_project_conversation_v1` 缺失即拒绝共享 Bot 操作。 | T13 |
 | `POST /api/model/v1/chat/completions`、`GET /api/available-models` | **Morde 网关本地已接入 OpenMausBot managed OpenAI-compatible provider**。逐次 capability 限定个人 Bot/会话/消息，模型 ID 来自 owner-scoped 且已验证的文本模型目录；每个模型请求使用独立幂等键，完全相同的请求重试复用原键。沿用 Morde 用户额度与用量结算；项目 Bot、项目预算和其他 CLI/driver 尚未接入，调用结果未知时不承诺持久回放。 | T09 |
@@ -161,7 +193,8 @@ MORDE_OPENMAUSBOT_REAL_DB_E2E=1 MORDE_OPENMAUSBOT_PC_E2E=1 MORDE_OPENMAUSBOT_MOD
   - [x] 2026-12-14 · [双实例回归](../server/internal/gateway/openmausbot_manager_test.go) 验证两账号独立端口与凭据。缺凭据和错实例凭据均被拒绝，管理器重建后连接原实例。
   - [x] 2026-12-14 · [隔离回归](../server/internal/gateway/openmausbot_isolation_test.go) 覆盖并发建实例、拷贝状态、替换目录与端口归属变化。复用连接时重新校验，事件流逐帧校验，静默期间也定时检查。绑定失效后中止流并丢弃未交付帧。见 `release-runtime.log`。
   - [x] 2026-12-14 · [实例轮换](../server/internal/gateway/openmausbot_instance_test.go) 通过。两个管理器四次并发请求只重启一个进程，端口及原 Bot 保留，旧凭据返回 403，旧代理返回 503。覆盖轮换中断恢复、目录归属异常及撤权后丢弃在途响应。
-  - [ ] 在专用隔离环境验证同 UID 不可信进程、子进程、实例间网络和出站策略。运行中主动换密尚未验收，不能将冷启动轮换当作热轮换。
+  - [x] 2026-12-14 · [管理器热轮换](../server/internal/gateway/openmausbot_rotation.go) 在原 PID 和端口完成，原凭据 403、旧代理 503、旧事件流关闭，另一管理器能重连，在途模型调用独立结算。由本地管理器方法触发，未开公网换密接口或定时轮换。见 `t09-hot.log`、`release-connected.log`。
+  - [ ] 在专用隔离环境验证同 UID 不可信进程、子进程、实例间网络和出站策略。独立目录和桥接凭据无法替代系统隔离。
   - 按账号隔离进程、子进程、数据、凭据与网络。验证同 UID 风险、实例凭据失效与已打开的事件流。
   - 验收时，两个合成用户并发创建实例和 Bot，账号 A、未授权本机进程及其他实例不能读取或操作 B；撤权后新请求和既有事件流均失效。隔离能力不可用时拒绝开放，不退回共享本机端口。
 
@@ -189,11 +222,11 @@ MORDE_OPENMAUSBOT_REAL_DB_E2E=1 MORDE_OPENMAUSBOT_PC_E2E=1 MORDE_OPENMAUSBOT_MOD
 
 <a id="t05"></a>
 
-- [ ] **T05 对话与桌面导航对齐**　依赖 T03、T04 · [原记录](#log-t05)
+- [x] **T05 对话与桌面导航对齐**　依赖 T03、T04 · [原记录](#log-t05)
   - [x] 2026-12-14 · 八入口导航、计划子导航、Bot 管理入口、单一新建会话入口、独立重命名、工作区标签、会话与任务共用的草稿上下文已接入。13 个视口实测通过。1512 宽时消息列 893，1120 时为 501。720 宽时两侧收起，消息列 662。服务错误恢复后才显示首次创建。
-  - [x] 2026-12-14 · 已加载消息可搜索，独立编辑名称。置顶、归档仅在本机按服务、用户和 Bot 保存会话标识与标记，不存标题或正文。实机已复验菜单操作。
+  - [x] 2026-12-14 · 已加载消息可搜索，独立编辑名称。置顶、归档已改由服务端按用户、Bot 和会话保存。实机已复验菜单操作。
   - [x] 2026-12-14 · 修复真实运行时将执行摘要显示为第二条回复的问题。按消息类型隔离，保留正文相同的普通消息。组件和桌面联调均验证单次回复只展示一次。
-  - [ ] 检查完整对话操作、协作配置、分支和跨设备持久化。文件与电脑标签当前跳转到现有资源入口。
+  - [x] 2026-12-14 · [会话偏好与分支](../server/internal/app/openmausbot_conversation_actions.go) 通过[桌面联调](#release-verification)。置顶、归档确认和恢复、候选协作者跨安装读回、最新文本分支和原会话内容均已核对。归档拒发，偏好不授予执行权。物理跨设备复验保留在 T16。
   - 项目使用现有 BotAssistant。继续验证服务地址或账号变化时清理旧数据，切换 Bot 和会话时分别恢复滚动位置、草稿、订阅游标和回包。
   - 验收时，启动实际 `morde-pc`，创建并切换两个 Bot、各发消息、切换多个会话；界面为 Morde 风格，无上游 iframe、上游前端页面或独立普通用户 Web 入口。发送失败、断线、恢复和无障碍状态可辨认。
 
@@ -221,18 +254,19 @@ MORDE_OPENMAUSBOT_REAL_DB_E2E=1 MORDE_OPENMAUSBOT_PC_E2E=1 MORDE_OPENMAUSBOT_MOD
   - [x] 2026-12-14 · [原生实机脚本](../clients/desktop/harness/desktop/scripts/smoke-notch-panel.cjs) 通过。左侧单图标位于 616,1，大小 44×30，验证两 Bot 的 2→1→0、断线与恢复、列表和精确跳转。客户端兼容末页空字符串并拒绝游标自循环。
   - [x] 2026-12-14 · 桌面凭据经 Go 鉴权中间件读取 `GET /api/bot-requests`，修复原先进入业务层前返回 403 的问题。逐方法检查待办、模型、授权、委派及计划路由，未开放的方法继续拒绝。
   - [x] 2026-12-14 · 修复面板加载期间发生布局变化时窗口提前显示的问题。`pc-notch-race-repro.log` 复现提前显示。实际内屏加 `--layout-during-open` 模拟系统布局变化，面板正常展开。用 Tab 选中第二条，刷新后交换两项顺序，按 Enter 仍进入同一 Bot、会话和请求。见 `pc-notch-race-keyboard.log`。原事项移除时焦点回到「收起」已有单元测试。
-  - [ ] 复测换账号、退出、无刘海、多屏、全屏、其余键盘路径和 VoiceOver。模拟布局通知未覆盖真实多屏切换。
+  - [x] 2026-12-14 · `--lifecycle --layout-during-open` 复测全屏、开关、失焦、Shift+Tab、Esc、Space、Enter、503 后恢复、切账号与退出原生辅助程序。见 `t07a-lifecycle-final.log`。
+  - [ ] 外接无刘海屏、多屏实切、真实断网、锁屏和 VoiceOver 待验。布局与锁屏事件模拟只验证回调。
   - 复核收起窗口、左侧单图标、计数一致、弹出列表、原窗口定位。补真断网、多显示器、锁屏、退出、设置开关、键盘与无刘海回退。
   - 验收时，用隔离合成账号和本地服务运行真实 `morde-pc`；在带刘海的 macOS 真机验证收起、两 Bot 待办数量、弹出列表、进入指定事项、处理后数量变化、零待办、断线恢复、跨端先处理、切账号、退出和任务持续运行；另验多屏/无刘海回退、全屏、键盘与 VoiceOver。真实硬件或场景未测时不得勾选或声称实现。设计参考为 [PC HTML 设计稿](Morde2-PC端功能设计稿.html)及[产品评审](Morde2-PC产品设计评审.md)；本机真实 Electron 的安全区定位、两 Bot 计数、原生图标点击与精确深链已通过合成数据验收，完整异常与辅助功能场景仍待验证。
 
 <a id="t08"></a>
 
-- [ ] **T08 同源任务列表与委派详情**　依赖 T04、T05，联动 T07 · [原记录](#log-t08)
+- [x] **T08 同源任务列表与委派详情**　依赖 T04、T05，联动 T07 · [原记录](#log-t08)
   - [x] 2026-12-14 · 两处任务共用选择范围，详情按需展开，返回恢复选中行的焦点。按更新时间去重，运行中置顶，未知记录可折叠。实机验证侧栏到整页再返回、503 重试及 403 隐藏旧记录。
   - [x] 2026-12-14 · 任务样本含 10 条，组件断言筛选前运行中 6、已结束 3、待核实 1，筛选后分别为 2、1、0。503 只在任务区提示，顶栏不误报连接中。
   - [x] 2026-12-14 · [任务详情](../web/portal/src/routes/BotTasks.tsx) 按主 Bot、主会话、委派和协作者核对报告及工具回执。上游一个主 Bot 和两个子 Bot 完成双成功、指定停止和单独失败三组验证。重建读取端后，PC 分别打开两项核对，另一子任务正常完成，失败项无成功报告。
   - [x] 2026-12-14 · [任务执行过程](#task-timeline) 已接入任务页和侧栏。支持按当前分支展示执行步骤、逐次工具调用、展开回执、刷新和部分记录提示。工具结果、委派报告和任务最终状态独立判定。
-  - [ ] 接入受管模型的子 Bot 独立授权和主 Bot 唤醒授权，验证实际额度与撤权。当前停止由测试运行时发起。PC 需要能核对委派和活动轮次的接口才可开放指定停止，不能依据历史消息猜测目标。
+  - [x] 2026-12-14 · [受管委派](../server/internal/app/openmausbot_coordination.go) 对每条消息单独确认，子 Bot 与主 Bot 唤醒各自授权和计费。撤销后再加回不恢复旧授权。PC 实机按最新活动轮次指定停止，通过[分层核对](#release-verification)。
   - P2 两处共享同一状态映射。运行中置顶，已结束在后。未知按方案第 4 节折叠保留。验证筛选及返回位置、游标续页、截断提示、重连去重和详情缺字段。
   - 验收时，用本地合成任务由一个主 Bot 协调至少两个子 Bot，展示各自真实结果；并行会话、停止指定任务、失败和客户端重连后状态归属正确，不影响其他任务。
 
@@ -242,7 +276,8 @@ MORDE_OPENMAUSBOT_REAL_DB_E2E=1 MORDE_OPENMAUSBOT_PC_E2E=1 MORDE_OPENMAUSBOT_MOD
   - [x] 2026-12-14 · 本地受管 OpenMausBot 与模型替身验证模型网关、仅文本模型、目录兼容、撤权和 PostgreSQL 用量归属。PC 未得到写入能力时禁用模型修改。
   - [x] 2026-12-14 · [桌面联调](#local-verification) 按用户、Bot、会话和发送标识关联 5 个独立轮次与 5 笔结算。代码助手前两次使用初始模型，切换后第 3 次使用新模型，重启后选择仍保留。模型替身每次返回 3 个输入、4 个输出 token。
   - [x] 2026-12-14 · 默认模型写入、独立读回和能力声明已接入。两个受管实例分别切换自己的连接，拒绝另一用户的连接，管理器重连后读回一致。PC 通过合成接口验证 A 修改、刷新保留、B 不变、拒绝后还原。
-  - [ ] 验收在途调用时连续切换模型、额度边界与项目预算。
+  - [x] 2026-12-14 · [在途切换](../server/internal/gateway/openmausbot_model_switch_e2e_test.go) 两次忙碌冲突返回 409。空闲会话连续三次切换，在途旧调用与后续新调用按原模型各结算一次。未传输出上限时按可用额度调整，显式超额拒绝。`t09-switch-repeat.log`、`t09-project.log` 覆盖连续切换及平台原有项目预算。
+  - [ ] 项目 Bot 调用身份、项目预算及撤权仍依赖 T13。仅个人受管驱动通过，其他驱动见[驱动边界](#release-verification)。
   - 在完整服务链核对逐次调用身份、长任务过期、流式中断、撤权、重试、结算和计划身份。
   - 验收时，本地模型替身完成多次连续模型调用、工具调用和重试；额度、拒绝、部分流失败及用量归属正确。逐一登记 CLI/驱动是否接入，未接入的驱动不宣称受 Morde 网关约束。
 
@@ -251,16 +286,17 @@ MORDE_OPENMAUSBOT_REAL_DB_E2E=1 MORDE_OPENMAUSBOT_PC_E2E=1 MORDE_OPENMAUSBOT_MOD
 - [ ] **T10 电脑、工作区与资源执行**　依赖 T02、T03 · [原记录](#log-t10)
   - [x] 2026-12-14 · 未隔离的写入、终端、界面操作在 PC 禁用，公开授权接口拒绝包含这些权限的整批请求。撤权领取从 UPDATE 返回行读取领取人和次数，旧检查点会拒绝，第二个工作进程不能重复领取、释放或结算。临时 PostgreSQL 专项 34 项全部通过，含竞态检测。
   - [x] 2026-12-14 · [资源联调](../server/internal/store/postgres/openmausbot_resource_execution_integration_test.go) 修复账本 UUID 被误作 Host 操作 ID 的问题。读取同时校验授权、工作区版本和整文件摘要。覆盖受限路径、硬链接、目标不可用、拒绝审计、在途撤权、Host 取消对账及迁移保护。无可靠 Host ID 的历史副作用记录保留待核。
+  - [x] 2026-12-14 · [项目资源边界](../server/internal/store/postgres/openmausbot_resource_project_boundary_test.go) 复现共享电脑读取期间撤销成员资格后仍返回 22 字节合成内容。补齐交付前的成员状态与禁用账号复核。`t10-boundary.log` 中 61 项通过，含 47 项资源检查。
   - [ ] 仍需本机专用隔离环境、指定测试 Host 与可丢弃工作区，验证真实 Host 的执行前校验、读取和撤权，补齐隔离执行器后再验写入、终端及界面操作。
   - 默认无权限。按选定的 Bot、Host、Workspace 分别授权读取、写入、终端、界面操作。授权策略、拒绝审计和只读路径已通过本地分层验证。
   - 验收时在本机隔离的合成工作区和指定测试电脑验证文件读写、终端及可观察的界面操作；越权、目标不可用和撤权均被拒绝。原 PC 文件夹同步的手动单向、冲突和删除规则不变。
 
 <a id="t11"></a>
 
-- [ ] **T11 计划、目标、触发和通知**　依赖 T04、T07 · [原记录](#log-t11)
+- [x] **T11 计划、目标、触发和通知**　依赖 T04、T07 · [原记录](#log-t11)
   - [x] 2026-12-14 · 实机通过监控失败就地重试、定时计划新建、暂停、启用、立即运行、任务投影和通知。重新生成并核对通知扫描记录的 sqlc 类型。
-  - [x] 2026-12-14 · 临时 PostgreSQL 验证[通知扫描租约与同次运行的通知去重](../server/internal/store/postgres/openmausbot_routine_notifications_integration_test.go)，计划调用的用量绑定所属用户。实际时钟与重启场景仍需联调。
-  - [ ] 合成 HTTP 回归不能证明真实时钟触发、重启恢复和推送去重。
+  - [x] 2026-12-14 · 临时 PostgreSQL 验证[通知扫描租约与同次运行的通知去重](../server/internal/store/postgres/openmausbot_routine_notifications_integration_test.go)，计划调用的用量绑定所属用户。实际时钟与重启另见下项。
+  - [x] 2026-12-14 · 上游计划改走 `/api/routines`。每次运行按所属账号、Bot、有效轮次和内容核对并独立结算。私有登记文件只供冷启动定位，不能授权。实际时钟和停机恢复通过[受管联调](#release-verification)，外部推送待验。
   - 新建超时与离开会话后事件流未释放有关。继续核对时区、版本冲突、手动请求幂等、周期计划恢复、真实链路通知去重与精确运行记录。监控请求须与其他计划子页隔离。
   - 验收时在隔离时钟/本地触发环境新建、启停并触发计划；运行记录和结果在任务区及通知中查看，相关对话按权限可访问，对话正文不插入任务进度或结果卡。保留上游线程内事件和原始关联，将审批或追问投影到待处理；不得因隐藏进度而丢失决策请求。断线或重启不产生重复执行或错误通知，旧 DSH 计划不再触发。推送若无法本地验证，注明待验证。
 
@@ -268,18 +304,25 @@ MORDE_OPENMAUSBOT_REAL_DB_E2E=1 MORDE_OPENMAUSBOT_PC_E2E=1 MORDE_OPENMAUSBOT_MOD
 
 - [ ] **T12 Bot 设置、技能、记忆、工具**　依赖 T03、T07、T09 · [原记录](#log-t12)
   - [x] 2026-12-14 · 对话与设置使用同一模型接口和摘要。保存期间暂停当前 Bot 发送。无能力声明时禁用修改，模型保存失败时保留表单，暂不提交名称与简介。
+  - [x] 2026-12-14 · 已接入并验证基本资料、默认模型、记忆启停、私有技能暂停与恢复、工作区读取授权与撤销。停用记忆不删除原有数据。只允许恢复此前经审核、内容未变且由本入口暂停的私有技能。实测暂停再恢复后，旧版本仍能再次暂停。现已将版本绑定 Bot 并在每次切换时更新，旧请求被拒绝，见 `release-skill-before.log` 与 `release-skills.log`。记忆开关经真实受管实例与 PC 读回，技能采用上游测试和 PC 合成接口分层验证。见[运行摘要](../web/portal/src/components/OpenMausBotSettingsSummary.tsx)、`release-skills.log`、`release-panel.log`。
+  - [ ] 受外部服务或许可限制的云能力及连接器未验。未接入任意技能导入、记忆正文编辑及外部连接器授权。高权限工具依赖 T10。
   - 区分可修改的基本资料、只读摘要及默认模型。配置与授权分开验收。对未开放的技能编辑、记忆正文、工具和连接器不给虚假成功反馈。
   - 验收时在 Morde 中完成本地可用能力的查看、修改、授权、撤销并核对上游状态；列明各项“已接入并验证 / 受外部服务或许可限制 / 未接入”，不可因上游有代码就标为完成。
 
 <a id="t13"></a>
 
 - [ ] **T13 项目共享与成员授权**　依赖 T02–T04、T07 · [原记录](#log-t13)
+  - [x] 2026-12-14 · [个人路径隔离](../server/internal/store/postgres/openmausbot_project_boundary_test.go) 拒绝通过个人 Bot 或会话接口列举、读取、重命名、删除和重放项目对象。已纳入 `final-bot-pg.log`。
+  - [ ] 仍缺项目独立实例、两成员共享及发言人审计正向链路。`openmausbot_project_conversation_v1` 保持关闭。
   - 沿用项目浏览与成员能力。项目独立实例或等效隔离、成员审计及能力开关全部验证后，才允许共享 Bot 对话。
   - 验收时，两个授权成员在同一项目看到同一会话且发言人正确；非成员、已撤权成员不能读取、发消息或审批；项目 Bot 无法访问其他项目或个人空间。隔离与审计未通过前，该入口保持不可用。
 
 <a id="t14"></a>
 
 - [ ] **T14 附件、产物与语音**　依赖 T04、T05、T10 · [原记录](#log-t14)
+  - [x] 2026-12-14 · [工作区引用](../server/internal/app/openmausbot_attachments.go) 与[实机脚本](../clients/desktop/harness/desktop/scripts/smoke-attachment.cjs) 验证授权列表、文本预览、取消保留草稿、超限拒绝、引用发送、刷新与撤权。PC 支持按同一版本前后翻页，预览按大小与 SHA-256 验证，同长度错内容也拒绝展示。现有工作区产物可按相同权限查看，无任意本机文件上传。
+  - [x] 2026-12-14 · Bot 语音要求原生桥，缺失时禁止在线回退。模拟原生事件覆盖取消、切换会话和延迟回调。
+  - [ ] 尚缺真实 Host 生成产物、保存和撤销闭环，未采集真实麦克风输入。等待 T10 及可隔离的本地语音环境。
   - 核对语音入口和真实可用性，附件、产物与工作区按授权映射。保留消息字段白名单。验证不可用、取消和失败，不丢草稿。
   - 验收时，使用合成文件在本地完成附件和产物的发送、查看与权限拒绝；无文件或内容外发。测试语音和预览的可用/不可用状态，超过大小上限时清楚报告，不静默截断。
 
@@ -299,8 +342,10 @@ MORDE_OPENMAUSBOT_REAL_DB_E2E=1 MORDE_OPENMAUSBOT_PC_E2E=1 MORDE_OPENMAUSBOT_MOD
   - [x] 2026-12-14 · 在临时目录重新执行 `make generate` 和 `openapi-typescript`，核对 sqlc 目录和 PC 接口类型与工作区完全一致，见 `generated-again.log`。
   - [x] 2026-12-14 · [原失败集复验](#integration-blockers) 140/140 通过，含 PostgreSQL 与后台任务并发用例。
   - [x] 2026-12-14 · 两个合成账号从 PC 登录页进入，通过凭据校验、会话建立、隔离和退出重启后的结果回查。
-  - [x] 2026-12-14 · 最终代码在新临时 PostgreSQL 上通过 `make it`，两个曾失败的包均无失败。见[集成检查与修复记录](#integration-blockers)。
-  - [ ] 仍需跨设备、外部 OpenSandbox 和非 Bot 功能回归。合成接口回归和受管实例联调的范围见[本地开发复验](#local-verification)。
+  - [x] 2026-12-14 · 此前版本 `208808ff` 在新临时 PostgreSQL 上通过 `make it`，两个曾失败的包均无失败。见[集成检查与修复记录](#integration-blockers)。
+  - [x] 2026-12-14 · [本轮验证](#release-verification) 已补桌面、同步、通知、Host、项目等非 Bot 回归及三份独立安装联调。
+  - [x] 2026-12-15 · `140f3b18` 在全新临时库完成 [48 个包的集成复验](#release-verification)，包括两项权限回归与 Worker 并发用例。
+  - [ ] 尚需物理跨设备、多屏、隔离测试 Host、外部 OpenSandbox 与上列未完成项联合复验。
   - 汇总 P1–P8 的设计差异、实机证据与未通过项。复验登录、项目、云电脑、手动同步、路由回退、通知和旧执行链阻断。服务端 lint、race、生成检查及集成测试的环境阻塞单独记录。
   - 验收时在真实 `morde-pc` 与支撑它的服务端合成环境走 PC 范围内流程：两个用户隔离、两个 Bot 与多个会话、对话/任务分轨、委派/审批/停止、模型与资源权限状态。核对 PC 页面与设计稿布局、窄窗/桌面窗口、任务筛选及刘海入口；普通问答不依赖云电脑，未授权工具保持关闭。运行受影响的 Go/PC 检查及 `server/AGENTS.md` 要求的 lint、race、generate、隔离 PostgreSQL 集成检查；不得把本机替身结果说成真实服务通过。iOS/其他客户端不纳入本轮。
 
