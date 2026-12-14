@@ -71,6 +71,8 @@ describe('PortalLayout', () => {
     fireEvent(window, new Event('online'));
     expect(screen.queryByText('连接中...')).not.toBeInTheDocument();
 
+    fireEvent(window, new CustomEvent('morde:api-network-error', { detail: { source: 'request', status: 503 } }));
+    expect(screen.queryByText('连接中...')).not.toBeInTheDocument();
     fireEvent(window, new Event('morde:api-network-error'));
     expect(screen.getByText('连接中...').closest('[role="status"]')).toBeInTheDocument();
     fireEvent(window, new Event('morde:api-network-recovered'));

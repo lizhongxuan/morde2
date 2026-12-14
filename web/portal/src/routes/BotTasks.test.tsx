@@ -43,6 +43,30 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('BotTasks', () => {
+  it('matches the design counts without treating an unresolved record as ended', async () => {
+    const user = userEvent.setup();
+    const items = Array.from({ length: 10 }, (_, i) => {
+      const template = feedPage.items[i < 6 ? 0 : i < 9 ? 1 : 2]!;
+      const bot = [0, 1, 6].includes(i) ? botA : botB;
+      return { ...template, id: String(i), title: `任务 ${i}`, bot_id: bot.id, bot_name: bot.name };
+    });
+    vi.mocked(listOpenMausBotTasks).mockImplementation(async ({ botID } = {}) => ({
+      ...feedPage, items: items.filter(row => !botID || row.bot_id === botID),
+    }));
+    renderPage();
+    const count = (name: string) => within(screen.getByRole('region', { name })).getAllByRole('listitem').length;
+    await screen.findByText('任务 0');
+    expect([count('运行中'), count('已结束')]).toEqual([6, 3]);
+    expect(screen.getByText('1 条记录的结果待核实').closest('details')).not.toHaveAttribute('open');
+    await user.selectOptions(screen.getByRole('combobox', { name: '按 Bot 筛选任务' }), botA.id);
+    const row = await screen.findByRole('button', { name: /任务 0/u });
+    expect([count('运行中'), count('已结束')]).toEqual([2, 1]);
+    expect(screen.queryByText(/条记录的结果待核实/u)).toBeNull();
+    await user.click(row);
+    await user.click(screen.getByRole('button', { name: '返回列表' }));
+    expect(screen.getByRole('button', { name: /任务 0/u })).toHaveFocus();
+  });
+
   it('shows a compact account-wide list with running items first and only two visible status groups', async () => {
     renderPage();
     const list = await screen.findByLabelText('Bot 任务列表');

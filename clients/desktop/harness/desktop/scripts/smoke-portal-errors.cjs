@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
-const { createServer } = require('node:http');
+const { createServer, request: httpRequest } = require('node:http');
+const { EventEmitter, once } = require('node:events');
 const { createRequire } = require('node:module');
 const { join, resolve } = require('node:path');
 const { mkdirSync, readFileSync, rmSync } = require('node:fs');
@@ -18,6 +19,9 @@ const profileRoot = join(root, `.local/morde2-test/portal-errors-${process.pid}`
 const profile = join(profileRoot, 'profile');
 const future = '2099-01-01T00:00:00Z';
 const serviceInstanceID = '12345678-1234-4234-8234-123456789abc';
+const botModels = new Map();
+let refuseModel = false;
+let noModels = false;
 const routineBotID = 'bot_0123456789abcdef0123456789abcdef';
 const secondBotID = 'bot_fedcba9876543210fedcba9876543210';
 const alphaConversationID = 'c1234567';
@@ -60,6 +64,7 @@ const question = { bot_id: secondBotID, bot_name: 'Second Bot', conversation_id:
   message_id: 'message_01', kind: 'question', title: '请选择整理范围', summary: '本次要整理哪些资料？', tool: '', options: ['项目文档', '公开材料'], at: future };
 const requestPath = `/api/bots/${secondBotID}/conversations/${betaConversationID}/requests/${question.request_id}`;
 let dropNextChatReceipt = true;
+let nextChatRefusal;
 
 for (const botID of [routineBotID, secondBotID]) {
   for (const conversation of conversationsByBot.get(botID)) chatMessages.set(`${botID}:${conversation.id}`, []);
@@ -71,20 +76,88 @@ async function readJSON(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+// Opt-in tests forward desktop login and Bot requests to one isolated Go router.
+const managed = process.argv[2] === '--managed-runtime';
+const botOrigin = process.env.MORDE_TEST_BOT_ORIGIN;
+const otherUser = managed && process.argv[3] === 'other';
+const managedResponses = [];
+delete process.env.MORDE_TEST_BOT_ORIGIN;
+if (managed) {
+  assert.ok(/^http:\/\/127\.0\.0\.1:\d{1,5}$/u.test(botOrigin), 'expected a local Go fixture');
+  assert.ok(['other', 'owner', 'reopen'].includes(process.argv[3]));
+}
+
+// Exercise the two sides of the acceptance boundary in the real desktop run.
+// Never hide reads or events. If a receipt is lost, the normal read path must
+// still be able to reconcile the send without a second model invocation.
+const managedAttempts = [];
+let nextManagedFault;
+const managedEvents = new EventEmitter();
+async function proxyManagedAPI(request, response, url) {
+  const sending = request.method === 'POST' && url.pathname.endsWith('/messages');
+  const fault = sending ? nextManagedFault : undefined;
+  let message;
+  if (sending) {
+    // Chromium may reconnect a reused socket when it closes before headers.
+    // Keep the outage active until the user sees the recoverable message.
+    if (fault !== 'before') nextManagedFault = undefined;
+    message = await readJSON(request);
+    if (fault === 'conflict') {
+      // Reuse a committed identity with different text. The Go service, not
+      // this proxy, must reject the collision before it can reach the model.
+      const previous = managedAttempts.find(item => item.path === url.pathname);
+      if (!previous || previous.message.text === message.text) return response.destroy();
+      message.client_message_id = previous.message.client_message_id;
+      request.headers['idempotency-key'] = previous.key;
+    }
+    managedAttempts.push({ path: url.pathname, key: request.headers['idempotency-key'], message });
+    if (fault === 'before') return response.destroy();
+  }
+  const headers = { origin: botOrigin };
+  for (const name of ['accept', 'content-type', 'idempotency-key', 'last-event-id', 'cookie', 'authorization']) {
+    if (request.headers[name]) headers[name] = request.headers[name];
+  }
+  const upstream = httpRequest(botOrigin + url.pathname + url.search, { method: request.method, headers }, result => {
+    managedResponses.push([url.pathname, result.statusCode]);
+    result.on('error', () => response.destroy());
+    if (fault === 'after') {
+      const chunks = [];
+      result.on('data', chunk => chunks.push(chunk));
+      result.on('end', () => {
+        managedEvents.emit('receipt', result.statusCode, Buffer.concat(chunks).toString('utf8'));
+        response.destroy();
+      });
+      return;
+    }
+    response.writeHead(result.statusCode, { 'content-type': result.headers['content-type'] ?? 'application/json', 'cache-control': 'no-store' });
+    result.pipe(response);
+  });
+  upstream.on('error', () => response.destroy());
+  response.on('close', () => upstream.destroy());
+  if (sending) upstream.end(JSON.stringify(message));
+  else request.pipe(upstream);
+}
+
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', 'http://127.0.0.1');
+  if (managed && /^\/api\/(capabilities|auth|me|bots|bot-tasks|bot-requests|available-models)(?:\/|$)/u.test(url.pathname)) {
+    return proxyManagedAPI(request, response, url);
+  }
   const json = (body, status = 200) => {
     response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     response.end(JSON.stringify(body));
   };
   if (url.pathname === '/api/capabilities') return json({ service_instance_id: serviceInstanceID, api_version: '1', hub_version: null,
-    event_version: null, minimum_client_version: null, supported_features: ['password_login', 'client_installations', 'ordered_client_login'], default_max_request_bytes: 1048576 });
+    event_version: null, minimum_client_version: null, supported_features: ['password_login', 'client_installations', 'ordered_client_login', 'available_models', 'model_gateway', 'openmausbot_model_write'], default_max_request_bytes: 1048576 });
   if (url.pathname === '/api/auth/client-login' || url.pathname === '/api/auth/client-web-session') return json({ installation_id: 'i1234567',
     client_credential: 'synthetic-client-credential', client_expires_at: future, sync_credential: 'synthetic-sync-credential', sync_expires_at: future,
     web_session_credential: 'synthetic-web-session', web_session_expires_at: future, web_session_host_frame_source: 'https://*.hosts.example.test' });
   if (url.pathname === '/api/me') return json({ id: 'u1234567', role: 'user', name: 'synthetic-owner', display_name: 'synthetic-owner' });
   if (url.pathname === '/api/notifications') return json({ items: routineNotifications, next_cursor: null });
-  if (url.pathname === '/api/available-models') return json({ items: [{ id: 'p1234567', name: 'DeepSeek', model_name: 'deepseek-chat', capabilities: { text: true, tools: false, vision: false } }],
+  if (url.pathname === '/api/available-models' && noModels) return json({ items: [],
+    configuration_status: 'not_configured', default_model_configured: false, default_model_id: null });
+  if (url.pathname === '/api/available-models') return json({ items: [{ id: 'p1234567', name: 'DeepSeek', model_name: 'deepseek-chat', capabilities: { text: true, tools: false, vision: false } },
+    { id: 'p7654321', name: 'Qwen', model_name: 'qwen-plus', capabilities: { text: true, tools: true, vision: false } }],
     configuration_status: 'configured', default_model_configured: true, default_model_id: 'p1234567' });
   if (url.pathname === '/api/me/task-approvals') return json({ items: [], pending_count: 0, next_cursor: null });
   if (url.pathname === '/api/bot-requests') return json({ items: answers.length ? [] : [question], pending_count: answers.length ? 0 : 1,
@@ -107,11 +180,22 @@ const server = createServer(async (request, response) => {
     if (botReadMode === 'failed') return json({ error: { code: 'unavailable', message: 'private synthetic diagnostic' } }, 503);
     return json({ items: syntheticBots, next_cursor: null });
   }
+  const modelRoute = url.pathname.match(/^\/api\/bots\/([^/]+)\/model$/u);
+  if (modelRoute && request.method === 'PATCH') {
+    const selection = await readJSON(request);
+    const id = modelRoute[1];
+    if (refuseModel || !syntheticBots.some(bot => bot.id === id) || selection.instanceId !== 'morde' ||
+        !['p1234567', 'p7654321'].includes(selection.model)) {
+      return json({ error: { code: 'forbidden', message: 'private synthetic model refusal' } }, 403);
+    }
+    botModels.set(id, selection.model);
+    return json({ bot: { id, modelSelection: selection } });
+  }
   const settingsRoute = url.pathname.match(/^\/api\/bots\/([^/]+)\/settings-summary$/u);
   if (settingsRoute) {
     const bot = syntheticBots.find((item) => item.id === settingsRoute[1]);
     if (!bot) return json({ error: { code: 'not_found' } }, 404);
-    return json({ bot_id: bot.id, display_name: bot.name, model_id: 'p1234567', skills: [], skills_complete: true,
+    return json({ bot_id: bot.id, display_name: bot.name, model_id: botModels.get(bot.id) ?? 'p1234567', skills: [], skills_complete: true,
       memory_index_bytes: 0, tools: [], tools_available: false, tools_blocked_by: ['T09', 'T10'] });
   }
   const grantsRoute = url.pathname.match(/^\/api\/bots\/([^/]+)\/resource-grants$/u);
@@ -154,6 +238,11 @@ const server = createServer(async (request, response) => {
       chatAttempts.push({ botID, conversationID, idempotencyKey, body });
       if (!idempotencyKey || typeof body.client_message_id !== 'string' || typeof body.text !== 'string' || !body.text.trim()) {
         return json({ error: { code: 'invalid_request' } }, 400);
+      }
+      if (nextChatRefusal) {
+        const code = nextChatRefusal;
+        nextChatRefusal = undefined;
+        return json({ error: { code, message: 'synthetic internal protocol detail' } }, code === 'unavailable' ? 503 : 409);
       }
       const receiptKey = `${botID}:${conversationID}:${idempotencyKey}`;
       let receipt = chatReceipts.get(receiptKey);
@@ -255,6 +344,153 @@ const server = createServer(async (request, response) => {
   response.end('Not found');
 });
 
+async function confirmModel(page, expected) {
+  await page.waitForFunction(value => {
+    const field = document.querySelector('select[aria-label="Bot 默认模型"]');
+    return field && !field.disabled && field.value === value;
+  }, expected, { timeout: 10000 });
+}
+
+// Exercise two independent renderers with the same desktop session and
+// IndexedDB. No separate web client or injected authorization is involved.
+async function retryFromTwoWindows(app, page, originalRetry, text) {
+  const target = new URL(page.url());
+  assert.ok(target.protocol === 'http:' && target.hostname === '127.0.0.1' && target.pathname === '/assistant');
+  const [peer, id] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 10000 }),
+    app.evaluate(async ({ BrowserWindow, webContents }, url) => {
+      const main = webContents.getAllWebContents().find(view => view.getURL() === url);
+      if (!main) throw new Error('Missing signed-in desktop view');
+      const window = new BrowserWindow({ show: false, width: 1120, height: 760,
+        webPreferences: { session: main.session, contextIsolation: true, nodeIntegration: false,
+          sandbox: true, webSecurity: true, backgroundThrottling: false } });
+      window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      await window.loadURL(url);
+      return window.id;
+    }, target.href),
+  ]);
+  try {
+    const rows = peer.locator('.omb-message-row');
+    const retry = rows.filter({ hasText: text }).getByRole('button', { name: '用原消息重试' });
+    await retry.waitFor({ timeout: 10000 });
+    const before = managedAttempts.length;
+    await Promise.all([originalRetry, retry].map(button => button.evaluate(element => {
+      if (element.disabled) throw new Error('Expected an actionable retry');
+      element.click();
+    })));
+    await rows.filter({ hasText: 'Synthetic PostgreSQL reply' }).waitFor({ timeout: 30000 });
+    await page.locator('.omb-message-row').filter({ hasText: 'Synthetic PostgreSQL reply' }).waitFor();
+    assert.equal(managedAttempts.length - before, 1, 'two windows must share one send claim');
+    assert.equal(await rows.filter({ hasText: text }).count(), 1);
+  } finally {
+    await app.evaluate(({ BrowserWindow }, windowID) => BrowserWindow.fromId(windowID)?.destroy(), id);
+  }
+}
+
+async function assertOutboxWriteFailure(page, text) {
+  const before = managedAttempts.length;
+  await page.evaluate(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, ...args) => {
+      if (name !== 'morde-openmausbot-message-outbox-v1') return open(name, ...args);
+      delete indexedDB.open;
+      throw new DOMException('synthetic storage error', 'QuotaExceededError');
+    };
+  });
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  const notice = page.locator('.omb-outbox-error');
+  await notice.getByText(/消息未写入本地发送队列/u).waitFor();
+  assert.equal(await page.getByLabel('消息内容').inputValue(), text);
+  assert.equal(managedAttempts.length, before);
+  await notice.getByRole('button', { name: '重新读取' }).click();
+  await notice.waitFor({ state: 'hidden' });
+}
+
+async function exerciseManagedBots(app, page) {
+  const nav = page.getByRole('navigation', { name: '工作导航' });
+  const messageRows = page.locator('.omb-message-row');
+  await page.getByText('创建你的第一个 Bot').waitFor();
+  for (const name of ['研究助手', '代码助手']) {
+    await nav.getByRole('link', { name: 'Bot', exact: true }).click();
+    await page.getByRole('button', { name: '创建 Bot' }).click();
+    const dialog = page.getByRole('dialog', { name: '创建 Bot' });
+    await dialog.getByLabel('名称').fill(name);
+    await dialog.getByRole('button', { name: '创建', exact: true }).click();
+    await page.getByRole('link', { name: `打开 ${name} 的对话` }).click();
+    await page.getByText('还没有会话。').waitFor();
+    for (const index of [1, 2]) {
+      await page.getByRole('button', { name: '新建会话' }).click();
+      await page.waitForFunction(count => document.querySelectorAll('.omb-conversation-item').length === count, index);
+      await page.getByRole('heading', { name: `向 ${name} 说点什么` }).waitFor();
+      assert.equal(await messageRows.count(), 0);
+      const picker = page.getByRole('combobox', { name: 'Bot 默认模型' });
+      if (name === '研究助手' && index === 1) await picker.selectOption('p7654321');
+      await confirmModel(page, name === '研究助手' ? 'p7654321' : 'p1234567');
+      const text = `${name} · 本地合成消息 ${index}`;
+      const fault = name === '研究助手' ? (index === 1 ? 'before' : 'after') : undefined;
+      const lostReceipt = fault === 'after' ? once(managedEvents, 'receipt', { signal: AbortSignal.timeout(30000) }) : undefined;
+      nextManagedFault = fault;
+      const start = managedAttempts.length;
+      await page.getByLabel('消息内容').fill(text);
+      if (fault === 'before') await assertOutboxWriteFailure(page, text);
+      await page.getByRole('button', { name: '发送', exact: true }).click();
+      if (fault === 'before') {
+        const retry = messageRows.filter({ hasText: text }).getByRole('button', { name: '用原消息重试' });
+        await retry.waitFor();
+        const failedAttempts = managedAttempts.length;
+        assert.ok(failedAttempts > start);
+        nextManagedFault = undefined;
+        await page.reload();
+        await retry.waitFor();
+        assert.equal(managedAttempts.length, failedAttempts, 'reload must not silently post the message');
+        await retryFromTwoWindows(app, page, retry, text);
+      }
+      if (lostReceipt) {
+        const [status, content] = await lostReceipt;
+        assert.ok(status >= 200 && status < 300);
+        const receipt = JSON.parse(content);
+        assert.equal(receipt.client_message_id, managedAttempts[start].message.client_message_id);
+        assert.equal(receipt.state, 'accepted');
+      }
+      await messageRows.filter({ hasText: 'Synthetic PostgreSQL reply' }).waitFor({ timeout: 30000 });
+      if (fault === 'before') assert.ok(managedAttempts.length - start >= 2);
+      if (!fault) assert.equal(managedAttempts.length - start, 1);
+      const attempt = managedAttempts[start];
+      assert.ok(attempt.key && attempt.message.client_message_id);
+      for (const retry of managedAttempts.slice(start + 1)) assert.deepEqual(retry, attempt);
+      if (fault === 'after') {
+        await messageRows.filter({ hasText: text }).getByRole('button', { name: '用原消息重试' }).waitFor({ state: 'hidden' });
+      }
+      assert.equal(await messageRows.filter({ hasText: text }).count(), 1);
+      assert.equal(await messageRows.count(), 2);
+    }
+    await page.reload();
+    for (const index of [2, 1]) {
+      if (index === 1) await page.locator('.omb-conversation-item:not([aria-current])').click();
+      await messageRows.filter({ hasText: `${name} · 本地合成消息 ${index}` }).waitFor();
+      await messageRows.filter({ hasText: 'Synthetic PostgreSQL reply' }).waitFor();
+      assert.equal(await messageRows.count(), 2);
+    }
+  }
+  const collision = '相同身份的不同消息';
+  const sentBefore = managedAttempts.length;
+  nextManagedFault = 'conflict';
+  await page.getByLabel('消息内容').fill(collision);
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  const refused = messageRows.filter({ hasText: collision });
+  await refused.getByText(/消息编号或状态发生冲突/u).waitFor();
+  assert.equal(await refused.getByRole('button', { name: '用原消息重试' }).count(), 0);
+  assert.equal(managedAttempts.length, sentBefore + 1);
+  assert.ok(managedResponses.some(([path, status]) => path === managedAttempts[sentBefore].path && status === 409));
+  await page.getByRole('combobox', { name: 'Bot 默认模型' }).selectOption('p7654321');
+  await confirmModel(page, 'p7654321');
+  await page.getByLabel('消息内容').fill('代码助手 · 离线交付');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await messageRows.filter({ hasText: '代码助手 · 离线交付' }).getByText('已提交').waitFor();
+  assert.equal(await messageRows.filter({ hasText: 'Synthetic offline delivery' }).count(), 0);
+  process.stdout.write('PASS managed desktop: 2 Bots × 2 conversations, pre-acceptance recovery, lost receipt reconciliation, isolated replies and reload\n');
+}
+
 async function main() {
   mkdirSync(profileRoot, { recursive: true });
   await new Promise((resolveListen, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolveListen); });
@@ -265,10 +501,20 @@ async function main() {
       '--force-renderer-accessibility', '--remote-debugging-port=0'],
     env: { ...process.env, MORDE_TEST_USER_DATA: profile, MORDE_TEST_PORTAL_ASSETS: join(root, 'web/portal/dist'), NODE_DISABLE_COMPILE_CACHE: '1' }, timeout: 30000 });
     const login = await app.firstWindow();
-    await login.locator('#origin').fill(origin);
-    await login.locator('#name').fill('fixture');
-    await login.locator('#password').fill('fixture');
-    await login.locator('#login-form').evaluate((form) => form.requestSubmit());
+    // The login markup is present before the renderer installs the submit handler.
+    // A native form navigation here loses the credentials and never contacts Go.
+    await login.waitForFunction(() => typeof document.querySelector('#login-form')?.onsubmit === 'function');
+    // Use one renderer turn so macOS focus changes between successive
+    // Electron launches cannot divert individual keystrokes to another field.
+    await login.locator('#login-form').evaluate((form, fields) => {
+      for (const [id, value] of Object.entries(fields)) form.querySelector('#' + id).value = value;
+      if (!form.checkValidity()) throw new Error('The synthetic desktop login form is invalid.');
+      form.requestSubmit(form.querySelector('#submit'));
+    }, { origin, name: managed ? (otherUser ? 'another-user' : 'synthetic-user') : 'fixture',
+      password: managed ? 'desktop-test-only' : 'fixture' });
+    await login.waitForFunction(() => document.querySelector('#login')?.hidden ||
+      document.querySelector('#message.error')?.textContent, null, { timeout: 20000 });
+    assert.ok(await login.locator('#login').isHidden(), 'desktop login failed before loading the workspace');
 
     let devToolsPort;
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -289,6 +535,37 @@ async function main() {
     }
     assert.ok(portalPage, 'the actual authenticated Electron Portal view must load');
     const portalOrigin = new URL(portalPage.url()).origin;
+    portalPage.setDefaultTimeout(managed ? 20000 : 10000);
+    // The view loads before the native window attaches it and sets its bounds.
+    // Navigating earlier can interrupt the initial navigation at 0 × 0.
+    await portalPage.waitForFunction(() => window.innerWidth > 0 && window.innerHeight > 0);
+    await portalPage.getByRole('navigation', { name: '工作导航' }).waitFor();
+    if (managed) {
+      assert.ok(managedResponses.some(([path, status]) => path === '/api/auth/client-login' && status === 200));
+      if (otherUser) {
+        await portalPage.getByText('创建你的第一个 Bot').waitFor();
+        assert.equal(await portalPage.locator('.omb-conversation-item, .omb-message-row').count(), 0);
+        process.stdout.write('PASS managed desktop: separate account with empty Bot list\n');
+      } else if (process.argv[3] === 'reopen') {
+        await portalPage.getByRole('navigation', { name: '工作导航' }).getByRole('link', { name: 'Bot', exact: true }).click();
+        await portalPage.getByRole('link', { name: '打开 代码助手 的对话' }).click();
+        const rows = portalPage.locator('.omb-message-row');
+        await portalPage.waitForFunction(() => document.querySelectorAll('.omb-conversation-item').length === 2);
+        await rows.first().waitFor();
+        if (!await rows.filter({ hasText: '代码助手 · 离线交付' }).count()) {
+          await portalPage.locator('.omb-conversation-item:not([aria-current])').click();
+        }
+        await rows.filter({ hasText: 'Synthetic offline delivery' }).waitFor();
+        assert.equal(await rows.filter({ hasText: '代码助手 · 离线交付' }).count(), 1);
+        assert.equal(managedAttempts.length, 0);
+        await confirmModel(portalPage, 'p7654321');
+        process.stdout.write('PASS managed desktop: durable reply after exit without resubmission\n');
+      } else {
+        await exerciseManagedBots(app, portalPage);
+      }
+      assert.ok(managedResponses.some(([path, status]) => path === '/api/me' && status === 200));
+      return;
+    }
 
     await portalPage.goto(`${portalOrigin}/goals?view=monitors`);
     const monitorPage = portalPage.locator('.om-capability-page');
@@ -349,6 +626,8 @@ async function main() {
       'a failed task read must expose exactly one accessible error');
     assert.equal(await portalPage.locator('.morde-main-error-row [role="alert"]').count(), 0,
       'the task error must remain inside the task panel');
+    assert.equal(await portalPage.locator('.morde-network-connecting').count(), 0,
+      'a task HTTP error must not put the entire client in reconnecting mode');
     const taskBounds = await taskAlert.boundingBox();
     const panelBounds = await taskPanel.boundingBox();
     assert.ok(taskBounds && panelBounds && taskBounds.x >= panelBounds.x &&
@@ -407,6 +686,22 @@ async function main() {
     await alphaConversation.waitFor({ timeout: 10000 });
     const composer = portalPage.getByLabel('消息内容');
     const sendButton = portalPage.getByRole('button', { name: '发送', exact: true });
+    const modelPicker = portalPage.getByRole('combobox', { name: 'Bot 默认模型' });
+    await confirmModel(portalPage, 'p1234567');
+    await modelPicker.selectOption('p7654321');
+    await confirmModel(portalPage, 'p7654321');
+    assert.equal(botModels.get(routineBotID), 'p7654321');
+    await portalPage.reload();
+    await confirmModel(portalPage, 'p7654321');
+    refuseModel = true;
+    await modelPicker.selectOption('p1234567');
+    const modelError = portalPage.locator('.omb-composer [role="alert"]').filter({ hasText: '保存 Bot 模型失败' });
+    await modelError.waitFor({ timeout: 10000 });
+    assert.doesNotMatch(await modelError.innerText(), /private synthetic/u);
+    await confirmModel(portalPage, 'p7654321');
+    assert.equal(botModels.size, 1);
+    refuseModel = false;
+    await modelError.getByRole('button', { name: '知道了' }).click();
     await composer.fill('回执丢失后沿原消息身份恢复');
     assert.equal(await composer.inputValue(), '回执丢失后沿原消息身份恢复');
     await sendButton.click({ timeout: 10000 });
@@ -442,6 +737,7 @@ async function main() {
     assert.equal(await portalPage.locator('.omb-message-row').filter({ hasText: '回执丢失后沿原消息身份恢复' }).count(), 0,
       'switching Bots must not show the prior Bot transcript');
     const betaText = '仅在第二个 Bot 中提交';
+    await confirmModel(portalPage, 'p1234567');
     await composer.fill(betaText);
     await portalPage.getByRole('button', { name: '选择 Bot' }).click();
     await portalPage.getByRole('group', { name: 'Bot 列表' }).getByRole('button', { name: /^Synthetic Bot\b/u }).click();
@@ -467,6 +763,25 @@ async function main() {
 
     assert.equal(await composer.inputValue(), '第一份独立草稿');
     assert.equal(await portalPage.locator('.omb-message-row').filter({ hasText: betaText }).count(), 0);
+    const more = portalPage.locator('.omb-actions-menu summary');
+    await more.click();
+    await portalPage.getByRole('button', { name: '搜索对话内容' }).click({ timeout: 4000 });
+    const findText = portalPage.getByRole('textbox', { name: '搜索对话内容' });
+    await findText.fill('回执丢失');
+    assert.equal(await portalPage.locator('.omb-message-row').count(), 1);
+    await findText.fill('不存在的合成内容');
+    assert.equal(await portalPage.locator('.omb-message-row').count(), 0);
+    await findText.press('Escape');
+    await more.click();
+    await portalPage.getByRole('button', { name: '置顶对话' }).click();
+    await alphaConversation.getByText('置顶 · Alpha 会话').waitFor({ timeout: 4000 });
+    await more.click();
+    await portalPage.getByRole('button', { name: '归档对话' }).click();
+    await portalPage.getByRole('heading', { name: '已归档' }).waitFor({ timeout: 4000 });
+    await more.click();
+    await portalPage.getByRole('button', { name: '取消归档' }).click();
+    await alphaConversation.waitFor({ timeout: 4000 });
+    assert.equal(await composer.inputValue(), '第一份独立草稿');
     const filter = taskPanel.getByRole('combobox', { name: '按 Bot 筛选任务' });
     await filter.selectOption(secondBotID);
     await taskPanel.getByRole('link', { name: '打开完整任务列表' }).click();
@@ -530,6 +845,7 @@ async function main() {
     assert.deepEqual(badCursors, [], 'each subscription must own its event cursor');
 
     // A fresh empty account has a different presentation from a read failure.
+    noModels = true;
     botReadMode = 'failed';
     syntheticBots.length = 0;
     await portalPage.goto(`${portalOrigin}/assistant`);
@@ -546,6 +862,14 @@ async function main() {
       await portalPage.getByRole('button', { name: '创建 Bot' }).click();
       const dialog = portalPage.getByRole('dialog', { name: '创建 Bot' });
       await dialog.getByLabel('名称').fill(name);
+      if (noModels) {
+        await dialog.getByRole('link', { name: '配置并验证文本模型' }).waitFor({ timeout: 8000 });
+        assert.equal(await dialog.getByRole('button', { name: '创建', exact: true }).isDisabled(), true);
+        assert.equal(syntheticBots.length, 0);
+        noModels = false;
+        await dialog.getByRole('button', { name: '重新检查' }).click();
+        assert.equal(await dialog.getByLabel('名称').inputValue(), name);
+      }
       await dialog.getByRole('button', { name: '创建', exact: true }).click();
       await portalPage.getByRole('link', { name: `打开 ${name} 的对话` }).click({ timeout: 8000 });
       await portalPage.getByText('还没有会话。').waitFor({ timeout: 8000 });
@@ -563,8 +887,59 @@ async function main() {
       }
     }
     assert.equal(syntheticBots.length, 2);
+    const beforeFull = chatReceipts.size;
+    const queueText = '队列满后仍用原编号';
+    nextChatRefusal = 'queue_full';
+    await composer.fill(queueText);
+    await sendButton.click();
+    const fullRow = portalPage.locator('.omb-message-row').filter({ hasText: queueText });
+    await fullRow.getByText(/对话队列已满/u).waitFor();
+    assert.equal(chatReceipts.size, beforeFull);
+    const firstFullAttempt = chatAttempts.at(-1);
+    await fullRow.getByRole('button', { name: '用原消息重试' }).click();
+    await fullRow.getByText('已提交').waitFor();
+    assert.deepEqual(chatAttempts.at(-1), firstFullAttempt);
+    assert.equal(chatReceipts.size, beforeFull + 1);
+
+    // The upstream accepted the message but an intermediary returned 503.
+    // A gap notice must force a read even when no changed event is available.
+    const uncertain = '服务恢复后通过快照核对';
+    nextChatRefusal = 'unavailable';
+    await composer.fill(uncertain);
+    await sendButton.click();
+    const recoveryRow = portalPage.locator('.omb-message-row').filter({ hasText: uncertain });
+    await recoveryRow.getByText('结果待核对').waitFor();
+    await recoveryRow.getByText(/消息服务暂时不可用/u).waitFor();
+    assert.doesNotMatch(await recoveryRow.innerText(), /synthetic internal protocol detail/u);
+    const attemptCount = chatAttempts.length;
+    const { conversationID, botID, body } = chatAttempts.at(-1);
+    assert.equal(body.text, uncertain);
+    const stream = [...subscriptions].find(([, id]) => id === conversationID)?.[0];
+    assert.ok(stream, 'the current conversation needs a live event subscription');
+    chatMessages.get(`${botID}:${conversationID}`).push({
+      id: 'message_after_gap', role: 'user', kind: 'text', text: body.text,
+      client_message_id: body.client_message_id, delivery_state: 'accepted',
+    });
+    stream.write('event: ready\ndata: {"resync":true}\n\n');
+    await recoveryRow.getByText('已提交').waitFor();
+    assert.equal(await recoveryRow.count(), 1);
+    assert.equal(await recoveryRow.getByRole('button', { name: '用原消息重试' }).count(), 0);
+    assert.equal(chatAttempts.length, attemptCount);
+
+    const conflictText = '编号冲突时不可覆盖原消息';
+    nextChatRefusal = 'idempotency_conflict';
+    await composer.fill(conflictText);
+    await sendButton.click();
+    const refusedRow = portalPage.locator('.omb-message-row').filter({ hasText: conflictText });
+    await refusedRow.getByText(/消息编号或状态发生冲突/u).waitFor();
+    assert.equal(await refusedRow.getByRole('button', { name: '用原消息重试' }).count(), 0);
+    assert.doesNotMatch(await refusedRow.innerText(), /synthetic internal protocol detail/u);
+    assert.equal(chatReceipts.size, beforeFull + 1);
     assert.deepEqual(badCursors, []);
-    process.stdout.write('PASS actual Electron Portal: 13 layouts, 2 Bots × 2 conversations, scoped questions, shared task filter, error recovery, durable message retry, Bot isolation, routines/task projection, and notifications\n');
+    process.stdout.write('PASS actual Electron Portal: 13 layouts, 2 Bots × 2 conversations, scoped questions, shared task filter, error recovery, durable message retry, queue full, 503 recovery via event resync and ID conflict, Bot isolation, empty catalog, model switch/reload/refusal, routines/task projection, and notifications\n');
+  } catch (error) {
+    if (managed) process.stderr.write(JSON.stringify(managedResponses.slice(-12).map(([path, status]) => [path.split('/')[2], status])) + '\n');
+    throw error;
   } finally {
     await app?.close().catch(() => {});
     await new Promise((resolveClose) => server.close(resolveClose));

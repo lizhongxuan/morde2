@@ -60,6 +60,9 @@ func (h *api) capabilities(c *gin.Context) {
 	}
 	if h.deps.ModelGateway != nil && clientVerifier {
 		features = append(features, "model_gateway")
+		if writer, ok := h.deps.OpenMausBots.(openMausBotModelService); ok && h.deps.ModelConnections != nil && writer.OpenMausBotModelWriteEnabled() {
+			features = append(features, "openmausbot_model_write")
+		}
 	}
 	taskAPIAvailable := h.deps.Tasks != nil && h.deps.Conversations != nil
 	if taskAPIAvailable {

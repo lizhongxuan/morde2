@@ -6,14 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"morde/server/internal/app"
 	"morde/server/internal/domain"
@@ -30,21 +27,7 @@ func newOpenMausBotMessageTestManager(t *testing.T, handler http.Handler) (*Open
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	_, portText, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	port, err := strconv.Atoi(portText)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manager := &OpenMausBotManager{instances: map[string]*openMausBotManagedInstance{}}
-	manager.instances[openMausBotUserKey(openMausBotMessageTestOwner)] = &openMausBotManagedInstance{
-		handler: http.NotFoundHandler(),
-		state:   openMausBotInstanceState{Port: port, Capability: "morde_test_message_capability_0123456789abcdef"},
-		done:    make(chan struct{}), checked: time.Now(),
-	}
-	return manager, server
+	return syntheticOpenMausBotManager(t, openMausBotMessageTestOwner, server, "morde_test_message_capability_0123456789abcdef"), server
 }
 
 func writeOpenMausBotJSON(w http.ResponseWriter, status int, body string) {

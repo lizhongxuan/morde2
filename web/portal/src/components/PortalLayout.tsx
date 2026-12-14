@@ -189,12 +189,14 @@ export function PortalLayout() {
     const onOffline = () => setNetworkTrouble(true);
     const onOnline = () => setNetworkTrouble(false);
     const onNetworkError = (event: Event) => {
-      if ((event as CustomEvent<{ source?: string }>).detail?.source === 'read') setNetworkReadTrouble(true);
-      else setNetworkTrouble(true);
+      const detail = (event as CustomEvent<{ source?: string; status?: number }>).detail;
+      // An HTTP response belongs to its panel. Reserve the header for transport outages.
+      if (detail?.source === 'read') setNetworkReadTrouble(true);
+      else setNetworkTrouble(!navigator.onLine || !detail?.status);
     };
     const onNetworkRecovered = (event: Event) => {
       if ((event as CustomEvent<{ source?: string }>).detail?.source === 'read') setNetworkReadTrouble(false);
-      else setNetworkTrouble(false);
+      else setNetworkTrouble(!navigator.onLine);
     };
     syncBrowserNetwork();
     window.addEventListener('offline', onOffline);

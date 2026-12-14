@@ -423,10 +423,10 @@ func (s *Store) ClaimOpenMausBotResourceOperationsForCancellation(ctx context.Co
       cancellation_attempts=CASE WHEN o.cancellation_attempts<2147483647 THEN o.cancellation_attempts+1 ELSE o.cancellation_attempts END,
       updated_at=clock_timestamp()
   FROM candidates c WHERE o.id=c.id
-  RETURNING o.id
+  RETURNING o.*
 )
-SELECT `+resourceOperationColumns+` FROM openmausbot_resource_operations
-WHERE id IN (SELECT id FROM claimed) ORDER BY cancellation_retry_after,updated_at,id`, workerID, lease.String(), limit)
+-- A sibling read of the base table sees the pre-claim snapshot.
+SELECT `+resourceOperationColumns+` FROM claimed ORDER BY cancellation_retry_after,updated_at,id`, workerID, lease.String(), limit)
 	if err != nil {
 		return nil, fmt.Errorf("claim revoked resource operations: %w", err)
 	}

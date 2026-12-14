@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
+	"golang.org/x/crypto/bcrypt"
 
 	"morde/server/internal/api"
 	"morde/server/internal/app"
@@ -64,13 +66,16 @@ func (s *managedModelCapabilityVerifierStub) Bind(ctx context.Context, token, me
 	return value, nil
 }
 
-type managedModelExecutionVerifier struct{ manager *OpenMausBotManager }
+type managedModelExecutionVerifier struct {
+	manager atomic.Pointer[OpenMausBotManager]
+}
 
 func (s *managedModelExecutionVerifier) OpenMausBotModelExecution(ctx context.Context, value app.OpenMausBotModelCapability) (string, string, error) {
-	if s.manager == nil {
+	manager := s.manager.Load()
+	if manager == nil {
 		return "", "", errors.New("runtime unavailable")
 	}
-	return s.manager.OpenMausBotModelExecution(ctx, value)
+	return manager.OpenMausBotModelExecution(ctx, value)
 }
 
 func (s *managedModelGatewayStub) Complete(_ context.Context, call app.ModelCall) (app.ModelResponse, error) {
@@ -226,7 +231,7 @@ func TestManagedOpenMausBotModelGatewayEndToEnd(t *testing.T) {
 		t.Skipf("local OpenMausBot runtime is unavailable: %v", err)
 	}
 	defer stopTestManagerChildren(manager)
-	executions.manager = manager
+	executions.manager.Store(manager)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
@@ -300,10 +305,11 @@ func TestManagedOpenMausBotModelGatewayEndToEnd(t *testing.T) {
 }
 
 type postgresSyntheticModel struct {
-	pool  *pgxpool.Pool
-	state chan string
-	tools chan int
-	ask   bool
+	pool      *pgxpool.Pool
+	state     chan string
+	tools     chan int
+	ask       bool
+	afterExit chan struct{}
 }
 
 type diagnosticPostgresModelGateway struct {
@@ -328,6 +334,22 @@ func (m *postgresSyntheticModel) Complete(ctx context.Context, request app.Model
 		return app.ModelResponse{}, err
 	}
 	m.state <- state
+	if m.afterExit != nil {
+		var pending bool
+		if err := m.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM openmausbot_message_deliveries
+WHERE content='代码助手 · 离线交付')`).Scan(&pending); err != nil {
+			return app.ModelResponse{}, err
+		}
+		if pending {
+			select {
+			case <-ctx.Done():
+				return app.ModelResponse{}, ctx.Err()
+			case <-m.afterExit:
+			}
+			return app.ModelResponse{Text: "Synthetic offline delivery", StopReason: "stop",
+				Usage: app.ModelUsage{Known: true, InputTokens: 3, OutputTokens: 4}}, nil
+		}
+	}
 	if m.tools != nil {
 		m.tools <- len(request.Tools)
 	}
@@ -426,14 +448,25 @@ func (r delayedManagedModelReceipt) SendOpenMausBotMessageWithModelCapability(ct
 // This opt-in test uses only a newly created database in the dedicated local
 // temporary Unix-socket cluster, a fresh child data root, and a synthetic model.
 func TestManagedOpenMausBotPostgresModelGatewayEndToEnd(t *testing.T) {
-	testManagedOpenMausBotPostgresModelGateway(t, true, false, false, false)
+	testManagedOpenMausBotPostgresModelGateway(t, managedBotScenario{hasTools: true})
 }
 
 func TestManagedOpenMausBotMessageAPIRecoversAfterRuntimeRestart(t *testing.T) {
-	testManagedOpenMausBotPostgresModelGateway(t, true, false, false, true)
+	testManagedOpenMausBotPostgresModelGateway(t, managedBotScenario{hasTools: true, apiRestartRecovery: true})
 }
 
-func testManagedOpenMausBotPostgresModelGateway(t *testing.T, hasTools, legacyCatalog, revokeDuringTurn, apiRestartRecovery bool) {
+func TestManagedOpenMausBotDesktopEndToEnd(t *testing.T) {
+	if os.Getenv("MORDE_OPENMAUSBOT_PC_E2E") != "1" {
+		t.Skip("set MORDE_OPENMAUSBOT_PC_E2E=1 to exercise the local morde-pc build")
+	}
+	testManagedOpenMausBotPostgresModelGateway(t, managedBotScenario{desktop: true})
+}
+
+type managedBotScenario struct {
+	hasTools, legacyCatalog, revokeDuringTurn, apiRestartRecovery, desktop bool
+}
+
+func testManagedOpenMausBotPostgresModelGateway(t *testing.T, scenario managedBotScenario) {
 	t.Helper()
 	gin.SetMode(gin.ReleaseMode)
 	if os.Getenv("MORDE_OPENMAUSBOT_REAL_DB_E2E") != "1" {
@@ -444,7 +477,13 @@ func testManagedOpenMausBotPostgresModelGateway(t *testing.T, hasTools, legacyCa
 		!strings.HasPrefix(config.ConnConfig.Host, "/private/tmp/morde2-model-identity-") {
 		t.Fatal("test requires a dedicated morde2-model-identity temporary Unix socket")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	hasTools, legacyCatalog := scenario.hasTools, scenario.legacyCatalog
+	revokeDuringTurn, apiRestartRecovery := scenario.revokeDuringTurn, scenario.apiRestartRecovery
+	timeout := 90 * time.Second
+	if scenario.desktop {
+		timeout = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	admin, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
@@ -484,7 +523,15 @@ func testManagedOpenMausBotPostgresModelGateway(t *testing.T, hasTools, legacyCa
 	if err := store.SetOperationResultSealer(sealer); err != nil {
 		t.Fatal(err)
 	}
-	user, err := store.CreateUser(ctx, identity.User{ID: "u1234567", Name: "synthetic-user", PasswordHash: "synthetic-hash",
+	passwordHash := "synthetic-hash"
+	if scenario.desktop {
+		hash, err := bcrypt.GenerateFromPassword([]byte("desktop-test-only"), bcrypt.MinCost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		passwordHash = string(hash)
+	}
+	user, err := store.CreateUser(ctx, identity.User{ID: "u1234567", Name: "synthetic-user", PasswordHash: passwordHash,
 		Role: identity.RoleUser, Status: identity.StatusPending, QuotaHosts: 3, QuotaCPUMilli: 10000, QuotaMemMiB: 20000,
 		DefaultHostCPUMilli: 1000, DefaultHostMemMiB: 2048})
 	if err != nil {
@@ -494,10 +541,23 @@ func testManagedOpenMausBotPostgresModelGateway(t *testing.T, hasTools, legacyCa
 	if _, err := store.UpdateUser(ctx, "system", identity.StatusPending, user); err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256([]byte("synthetic-session-token"))
-	if _, err := store.CreateToken(ctx, identity.Token{ID: "t1234567", OwnerID: user.ID, Kind: identity.KindSession,
-		SecretHash: digest[:], ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatal(err)
+	if scenario.desktop {
+		other := user
+		other.ID, other.Name, other.Status = "u7654321", "another-user", identity.StatusPending
+		other.PasswordHash = passwordHash
+		if _, err := store.CreateUser(ctx, other); err != nil {
+			t.Fatal(err)
+		}
+		other.Status = identity.StatusApproved
+		if _, err := store.UpdateUser(ctx, "system", identity.StatusPending, other); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		digest := sha256.Sum256([]byte("synthetic-session-token"))
+		if _, err := store.CreateToken(ctx, identity.Token{ID: "t1234567", OwnerID: user.ID, Kind: identity.KindSession,
+			SecretHash: digest[:], ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ciphertext, err := sealer.Seal([]byte("synthetic-provider-key"))
 	if err != nil {
@@ -510,7 +570,10 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 	if _, err := pool.Exec(ctx, `INSERT INTO model_account_budgets(owner_id,token_limit,max_concurrent) VALUES ($1,2000000,1)`, user.ID); err != nil {
 		t.Fatal(err)
 	}
-	model := &postgresSyntheticModel{pool: pool, state: make(chan string, 2), tools: make(chan int, 2), ask: revokeDuringTurn}
+	model := &postgresSyntheticModel{pool: pool, state: make(chan string, 8), tools: make(chan int, 8), ask: revokeDuringTurn}
+	if scenario.desktop {
+		model.afterExit = make(chan struct{})
+	}
 	models, err := app.NewModelConnectionService(store, sealer, model, []string{"model.example"})
 	if err != nil {
 		t.Fatal(err)
@@ -567,7 +630,7 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 		t.Fatal(err)
 	}
 	defer stopTestManagerChildren(manager)
-	executions.manager = manager
+	executions.manager.Store(manager)
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	defer releaseOnce.Do(func() { close(release) })
@@ -578,6 +641,49 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 		t.Fatal(err)
 	}
 	principal := identity.Principal{UserID: user.ID, Role: identity.RoleUser, Kind: identity.KindSession, TokenID: "t1234567"}
+	if scenario.desktop {
+		if _, err := pool.Exec(ctx, `INSERT INTO model_connections(id,owner_id,name,base_url,model_name,api_key_cipher,capability_text,capability_tools,checked_at)
+VALUES ('p7654321',$1,'second synthetic','https://model.example/v1','synthetic-alternate',$2,true,false,now())`, user.ID, ciphertext); err != nil {
+			t.Fatal(err)
+		}
+		releaseOnce.Do(func() { close(release) })
+		deps := api.Deps{
+			OpenMausBots: service, ModelGateway: diagnosticGateway, OpenMausBotModelCapabilities: capabilities,
+			OpenMausBotModelExecutions: executions, ModelConnections: models, MCPDisabled: true,
+		}
+		desktopAPI := managedDesktopAPI(t, ctx, store, deps)
+		defer desktopAPI.Close()
+		restart := func() string {
+			var botID, threadID string
+			if err := pool.QueryRow(ctx, `SELECT b.upstream_bot_id,c.upstream_thread_id
+FROM openmausbot_message_deliveries d
+JOIN openmausbot_bot_mappings b USING(owner_id,bot_id)
+JOIN openmausbot_conversation_mappings c USING(owner_id,bot_id,conversation_id)
+WHERE d.owner_id=$1 AND d.content='代码助手 · 离线交付'`, user.ID).Scan(&botID, &threadID); err != nil {
+				t.Fatal(err)
+			}
+			if err := waitForManagedOpenMausBotReply(ctx, manager, user.ID, botID, threadID, "Synthetic offline delivery"); err != nil {
+				t.Fatalf("no persisted answer after closing the desktop: %v", err)
+			}
+			desktopAPI.Close()
+			stopTestManagerChildren(manager)
+			next, err := NewOpenMausBotManager(managerOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { stopTestManagerChildren(next) })
+			executions.manager.Store(next)
+			deps.OpenMausBots, err = app.NewOpenMausBotServiceWithModelCapabilities(store, next, capabilities)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apiAfterRestart := managedDesktopAPI(t, ctx, store, deps)
+			t.Cleanup(apiAfterRestart.Close)
+			return apiAfterRestart.URL
+		}
+		runManagedDesktop(t, ctx, projectRoot, desktopAPI.URL, pool, user.ID, model.afterExit, restart)
+		return
+	}
 	bot, _, err := service.Create(ctx, principal, app.CreateOpenMausBotCommand{Name: "Synthetic Bot", IdempotencyKey: "real-db-bot-create-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -790,7 +896,7 @@ func runManagedOpenMausBotMessageAPIRecovery(t *testing.T, ctx context.Context, 
 	t.Helper()
 	credential := "chs_t1234567_" + strings.Repeat("A", 43)
 	verifier := managedOpenMausBotSessionVerifier{credential: credential, principal: principal}
-	firstAPI := managedOpenMausBotHTTPServer(t, service, modelGateway, capabilities, executions, verifier)
+	firstAPI := managedOpenMausBotHTTPServer(t, service, modelGateway, capabilities, executions, verifier, nil)
 	client := &http.Client{Timeout: 45 * time.Second}
 	const messageText = "Answer using the synthetic model after restart."
 	const clientMessageID = "real_db_api_restart_1"
@@ -870,12 +976,12 @@ func runManagedOpenMausBotMessageAPIRecovery(t *testing.T, ctx context.Context, 
 		t.Fatal(err)
 	}
 	defer stopTestManagerChildren(restartedManager)
-	executions.manager = restartedManager
+	executions.manager.Store(restartedManager)
 	restartedService, err := app.NewOpenMausBotServiceWithModelCapabilities(store, restartedManager, capabilities)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restartedAPI := managedOpenMausBotHTTPServer(t, restartedService, modelGateway, capabilities, executions, verifier)
+	restartedAPI := managedOpenMausBotHTTPServer(t, restartedService, modelGateway, capabilities, executions, verifier, nil)
 	defer restartedAPI.Close()
 	status, body, err := managedOpenMausBotAPIRequest(client, restartedAPI.URL, credential, http.MethodGet, messagePath, "", "", "")
 	if err != nil || status != http.StatusOK {
@@ -941,13 +1047,13 @@ func runManagedOpenMausBotMessageAPIRecovery(t *testing.T, ctx context.Context, 
 
 func managedOpenMausBotHTTPServer(t *testing.T, service *app.OpenMausBotService,
 	modelGateway api.ModelGateway, capabilities *app.OpenMausBotModelCapabilityService,
-	executions *managedModelExecutionVerifier, verifier managedOpenMausBotSessionVerifier) *httptest.Server {
+	executions *managedModelExecutionVerifier, verifier managedOpenMausBotSessionVerifier, models api.ModelConnectionManager) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.ReleaseMode)
 	hosts := managedModelGatewayHostStub{}
 	router, err := api.New(api.Deps{Hosts: hosts, TLSAuthorizer: hosts, Verifier: verifier,
 		Auth: managedModelGatewayAuthStub{}, ModelGateway: modelGateway, OpenMausBotModelCapabilities: capabilities,
-		OpenMausBotModelExecutions: executions, OpenMausBots: service, MCPDisabled: true}, api.Options{
+		OpenMausBotModelExecutions: executions, OpenMausBots: service, ModelConnections: models, MCPDisabled: true}, api.Options{
 		Logger: zap.NewNop(), Metrics: prometheus.NewRegistry(), APIMaxBodyBytes: 1 << 20, MCPMaxBodyBytes: 1 << 20,
 		SessionTTL: time.Hour, HostScheme: "http", PortalDomain: "portal.example.test", HostSuffix: "hosts.invalid", PreviewPortMin: 1024,
 	})
@@ -1016,4 +1122,108 @@ func waitForManagedOpenMausBotReply(ctx context.Context, manager *OpenMausBotMan
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+type desktopAuth struct {
+	managedModelGatewayAuthStub
+	credentials *app.CredentialService
+}
+
+func (a desktopAuth) CurrentUser(ctx context.Context, principal identity.Principal) (api.UserView, error) {
+	user, err := a.credentials.CurrentUser(ctx, principal)
+	if err != nil {
+		return api.UserView{}, err
+	}
+	return api.UserView{ID: user.ID, Name: user.Name, Role: user.Role, Status: user.Status}, nil
+}
+
+func managedDesktopAPI(t *testing.T, ctx context.Context, store *postgres.Store, deps api.Deps) *httptest.Server {
+	t.Helper()
+	instance, err := store.ServiceInstanceID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit, err := app.NewAuditService(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := managedModelGatewayHostStub{}
+	credentials, err := app.NewCredentialService(store, store, store, audit, app.CredentialOptions{
+		SessionTTL: time.Hour, TicketTTL: time.Minute, LoginLimit: 10, LoginWindow: time.Minute,
+	}, hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients, err := app.NewClientLoginService(store, credentials, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.Hosts, deps.TLSAuthorizer, deps.Verifier = hosts, hosts, credentials
+	deps.Auth, deps.ClientLogin = desktopAuth{credentials: credentials}, clients
+	router, err := api.New(deps, api.Options{
+		Logger: zap.NewNop(), Metrics: prometheus.NewRegistry(), APIMaxBodyBytes: 1 << 20, MCPMaxBodyBytes: 1 << 20,
+		ServiceInstanceID: instance, SessionTTL: time.Hour, HostScheme: "http", PortalDomain: "portal.example.test",
+		HostSuffix: "hosts.invalid", PreviewPortMin: 1024,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return httptest.NewServer(router)
+}
+
+// Use separate desktop profiles. Both accounts authenticate through client-login.
+// The model provider, cloud host and unrelated desktop peripherals stay local stubs.
+func runManagedDesktop(t *testing.T, ctx context.Context, projectRoot, origin string, pool *pgxpool.Pool, owner string, afterExit chan struct{}, restart func() string) {
+	t.Helper()
+	release := sync.OnceFunc(func() { close(afterExit) })
+	defer release()
+	for _, mode := range []string{"owner", "other", "reopen"} {
+		cmd := exec.CommandContext(ctx, "node", "scripts/smoke-portal-errors.cjs", "--managed-runtime", mode)
+		cmd.Dir = filepath.Join(projectRoot, "clients", "desktop", "harness", "desktop")
+		cmd.Env = append(os.Environ(), "MORDE_TEST_BOT_ORIGIN="+origin)
+		output, err := cmd.CombinedOutput()
+		if err != nil || !bytes.Contains(output, []byte("PASS managed desktop")) {
+			t.Fatalf("desktop flow %s failed (%v): %.1100s", mode, err, output)
+		}
+		if mode == "owner" {
+			// The first Electron process has exited. The server must finish the
+			// accepted message without another client submitting it.
+			var accepted int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM openmausbot_message_deliveries
+WHERE owner_id=$1 AND state='accepted' AND content='代码助手 · 离线交付'`, owner).Scan(&accepted); err != nil || accepted != 1 {
+				t.Fatalf("pending delivery at exit = %d, err=%v", accepted, err)
+			}
+			release()
+			origin = restart()
+		}
+	}
+	var installations, users int
+	if err := pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT owner_id) FROM client_installations
+WHERE platform='desktop'`).Scan(&installations, &users); err != nil || installations != 3 || users != 2 {
+		t.Fatalf("desktop installations=%d users=%d err=%v", installations, users, err)
+	}
+	var deliveries, bots, conversations, messages, accepted int
+	err := pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT bot_id),count(DISTINCT conversation_id),
+        count(DISTINCT client_message_id),count(*) FILTER (WHERE state='accepted')
+        FROM openmausbot_message_deliveries WHERE owner_id=$1`, owner).Scan(&deliveries, &bots, &conversations, &messages, &accepted)
+	if err != nil || deliveries != 5 || bots != 2 || conversations != 4 || messages != 5 || accepted != 5 {
+		t.Fatalf("desktop delivery mismatch: deliveries=%d bots=%d conversations=%d messages=%d accepted=%d err=%v", deliveries, bots, conversations, messages, accepted, err)
+	}
+	var calls, settled, turns int
+	err = pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE state='settled' AND input_tokens=3 AND output_tokens=4),
+        count(DISTINCT openmausbot_turn_id) FROM model_call_ledger WHERE owner_id=$1 AND source='openmausbot'`, owner).Scan(&calls, &settled, &turns)
+	if err != nil || calls != 5 || settled != 5 || turns != 5 {
+		t.Fatalf("desktop settlement mismatch: calls=%d settled=%d turns=%d err=%v", calls, settled, turns, err)
+	}
+	var matched int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM model_call_ledger l
+JOIN openmausbot_model_turns t ON t.id=l.openmausbot_turn_id AND t.owner_id=l.owner_id
+JOIN openmausbot_message_deliveries d ON d.owner_id=t.owner_id AND d.bot_id=t.bot_id AND d.conversation_id=t.conversation_id AND d.send_id=t.send_id
+WHERE l.owner_id=$1 AND l.source='openmausbot' AND
+    ((d.content LIKE '研究助手 · %' AND l.model_id='p7654321') OR (d.content LIKE '代码助手 · 本地合成消息 %' AND l.model_id='p1234567') OR
+     (d.content='代码助手 · 离线交付' AND l.model_id='p7654321'))`, owner).Scan(&matched)
+	if err != nil || matched != 5 {
+		t.Fatalf("model selection did not match the originating Bot: matched=%d err=%v", matched, err)
+	}
+	t.Log("2 signed-in users, 3 desktop installations, 2 Bots, 4 conversations, 5 accepted messages and 5 settled calls including delivery after exit and recovery after API and runtime restart")
 }

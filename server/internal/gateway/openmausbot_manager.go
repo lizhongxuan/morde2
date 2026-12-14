@@ -227,6 +227,9 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 			instance.done = nil
 			instance.modelCatalogReady = false
 		default:
+			if err := m.verifyInstance(key, instance.state); err != nil {
+				return nil, err
+			}
 			if time.Since(instance.checked) < openMausBotHealthRecheck {
 				if err := m.syncModelCatalog(instance.state, catalog, instance); err != nil {
 					return nil, err
@@ -252,6 +255,7 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 			if handlerErr != nil {
 				return nil, handlerErr
 			}
+			handler = m.boundProxy(handler, key, state, nil)
 			instance.state, instance.handler, instance.process, instance.checked = state, handler, nil, time.Now()
 			instance.done = nil // The surviving process is not owned by this Portal process.
 			instance.modelCatalogReady = false
@@ -273,6 +277,7 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 	if err != nil {
 		return nil, err
 	}
+	handler = m.boundProxy(handler, key, state, done)
 	instance.state, instance.handler, instance.process, instance.done, instance.checked = state, handler, process, done, time.Now()
 	instance.modelCatalogReady = false
 	if err := m.syncModelCatalog(state, catalog, instance); err != nil {
@@ -312,6 +317,9 @@ func (m *OpenMausBotManager) runningStateForUser(userID string) (openMausBotInst
 		default:
 		}
 	}
+	if err := m.verifyInstance(openMausBotUserKey(userID), instance.state); err != nil {
+		return openMausBotInstanceState{}, false, err
+	}
 	if time.Since(instance.checked) >= openMausBotHealthRecheck {
 		healthy, err := m.instanceHealthy(instance.state)
 		if err != nil {
@@ -331,6 +339,12 @@ func openMausBotUserKey(userID string) string {
 }
 
 func (m *OpenMausBotManager) readOrCreateState(key string) (openMausBotInstanceState, bool, error) {
+	if decoded, err := hex.DecodeString(key); err != nil || len(decoded) != sha256.Size || key != strings.ToLower(key) {
+		return openMausBotInstanceState{}, false, errors.New("OpenMausBot instance key is invalid")
+	}
+	if !privateOpenMausBotDirectory(m.dataRoot) {
+		return openMausBotInstanceState{}, false, errors.New("OpenMausBot instance root is unavailable or not private")
+	}
 	instanceRoot := filepath.Join(m.dataRoot, key)
 	if _, err := ensurePrivateDirectory(instanceRoot); err != nil {
 		return openMausBotInstanceState{}, false, fmt.Errorf("prepare isolated OpenMausBot instance: %w", err)
@@ -352,7 +366,7 @@ func (m *OpenMausBotManager) readOrCreateState(key string) (openMausBotInstanceS
 		return openMausBotInstanceState{}, false, fmt.Errorf("read OpenMausBot instance state: %w", err)
 	}
 	if found {
-		if err := m.ensurePortReservations(key, state); err != nil {
+		if err := m.verifyInstance(key, state); err != nil {
 			return openMausBotInstanceState{}, false, err
 		}
 		return state, true, nil
@@ -647,7 +661,7 @@ func (m *OpenMausBotManager) reserveOpenMausBotPort(key string, excluded int) (i
 			continue
 		}
 		if err := m.claimPortReservation(port, key); err != nil {
-			if errors.Is(err, os.ErrExist) || strings.Contains(err.Error(), "reserved by another instance") {
+			if errors.Is(err, os.ErrExist) || errors.Is(err, errOpenMausBotPortReserved) {
 				continue
 			}
 			return 0, fmt.Errorf("reserve OpenMausBot port: %w", err)
@@ -681,15 +695,6 @@ func portsAvailable(ports ...int) bool {
 	return true
 }
 
-func (m *OpenMausBotManager) ensurePortReservations(key string, state openMausBotInstanceState) error {
-	for _, port := range []int{state.Port, state.WebhookPort} {
-		if err := m.claimPortReservation(port, key); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (m *OpenMausBotManager) claimPortReservation(port int, key string) error {
 	if port < 1024 || port > 65535 || len(key) != 64 {
 		return errors.New("OpenMausBot port reservation values are invalid")
@@ -704,27 +709,7 @@ func (m *OpenMausBotManager) claimPortReservation(port int, key string) error {
 	} else if !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("OpenMausBot port reservation must be a regular file")
-	}
-	if runtimeWindows() {
-		return errors.New("private OpenMausBot port reservation permissions are unavailable on Windows")
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return err
-	}
-	owner, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(string(owner)) != key {
-		return fmt.Errorf("OpenMausBot port %d is reserved by another instance", port)
-	}
-	return nil
+	return verifyOpenMausBotPortReservation(path, key)
 }
 
 func writeOpenMausBotPortReservation(path, key string) error {
@@ -768,14 +753,8 @@ func readOpenMausBotState(path string) (openMausBotInstanceState, bool, error) {
 	if err != nil {
 		return openMausBotInstanceState{}, false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return openMausBotInstanceState{}, false, errors.New("instance state must be a regular file")
-	}
-	if runtimeWindows() {
-		return openMausBotInstanceState{}, false, errors.New("private instance state file permissions are unavailable on Windows")
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return openMausBotInstanceState{}, false, fmt.Errorf("restrict instance state file permissions: %w", err)
+	if runtimeWindows() || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 4096 {
+		return openMausBotInstanceState{}, false, errors.New("instance state must be a private regular file of at most 4096 bytes")
 	}
 	file, err := os.Open(path)
 	if err != nil {

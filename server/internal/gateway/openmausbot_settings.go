@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"unicode/utf8"
 
 	"morde/server/internal/app"
@@ -133,3 +134,75 @@ func validOpenMausBotSettingsSkillName(value string) bool {
 }
 
 var _ app.OpenMausBotSettingsRuntime = (*OpenMausBotManager)(nil)
+
+type managedBotModel struct {
+	InstanceID string `json:"instanceId"`
+	Model      string `json:"model"`
+}
+
+func (m *OpenMausBotManager) OpenMausBotModelWriteEnabled() bool {
+	return m != nil && m.modelGatewayURL != "" && (m.modelCatalogForUser != nil || m.modelIDsForUser != nil)
+}
+
+// HasOpenMausBotCreationModel mirrors the managed runtime's default selection requirement.
+func (m *OpenMausBotManager) HasOpenMausBotCreationModel(ownerID string) (bool, error) {
+	if !m.OpenMausBotModelWriteEnabled() {
+		return false, nil
+	}
+	catalog, err := m.availableModelCatalog(ownerID)
+	return len(catalog.ModelIDs) != 0, err
+}
+
+// SetOpenMausBotModel never forwards a caller-supplied provider, credential or endpoint.
+// Verify the persisted selection separately so a stale write response cannot confirm a change.
+func (m *OpenMausBotManager) SetOpenMausBotModel(ctx context.Context, ownerID, botID, modelID string) error {
+	if !m.OpenMausBotModelWriteEnabled() {
+		return domain.NewError(domain.CodeHostNotReady, "Managed model selection is unavailable")
+	}
+	if !domain.ValidUserID(ownerID) || !domain.ValidBotProfileID(botID) || !domain.ValidModelConnectionID(modelID) {
+		return domain.InvalidArgument("model", "Invalid Bot model selection")
+	}
+	catalog, err := m.availableModelCatalog(ownerID)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(catalog.ModelIDs, modelID) {
+		return domain.NewError(domain.CodeForbidden, "Model is unavailable for this user")
+	}
+	selection := managedBotModel{InstanceID: "morde", Model: modelID}
+	payload, err := json.Marshal(selection)
+	if err != nil {
+		return err
+	}
+	path := "/api/bots/" + botID
+	_, status, err := m.doForUser(ctx, ownerID, http.MethodPatch, path+"/model", payload)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return domain.NewError(domain.CodeNotFound, "Bot not found")
+	case http.StatusBadRequest, http.StatusConflict:
+		return domain.NewError(domain.CodeConflict, "Bot model selection changed")
+	default:
+		return errors.New("OpenMausBot model update failed")
+	}
+	data, status, err := m.doForUser(ctx, ownerID, http.MethodGet, path+"?messages=0", nil)
+	if err != nil {
+		return err
+	}
+	var result struct {
+		Bot struct {
+			ID        string          `json:"id"`
+			Selection managedBotModel `json:"modelSelection"`
+		} `json:"bot"`
+	}
+	if status != http.StatusOK || decodeOpenMausBotJSON(data, &result) != nil {
+		return errors.New("cannot verify OpenMausBot model selection")
+	}
+	if result.Bot.ID != botID || result.Bot.Selection != selection {
+		return domain.NewError(domain.CodeConflict, "Bot model selection could not be confirmed")
+	}
+	return nil
+}

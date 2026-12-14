@@ -220,6 +220,10 @@ func (s *OpenMausBotService) reconcileListedBots(ctx context.Context, values []O
 	return result, nil
 }
 
+type openMausBotCreationCatalog interface {
+	HasOpenMausBotCreationModel(ownerID string) (bool, error)
+}
+
 func (s *OpenMausBotService) Create(ctx context.Context, principal identity.Principal, command CreateOpenMausBotCommand) (OpenMausBot, bool, error) {
 	if err := validateConversationPrincipal(principal, identity.ScopeTaskSubmit); err != nil {
 		return OpenMausBot{}, false, err
@@ -242,6 +246,24 @@ func (s *OpenMausBotService) Create(ctx context.Context, principal identity.Prin
 	}
 	digest := sha256.Sum256(requestHash)
 	id := openMausBotID(principal.UserID, command.IdempotencyKey)
+	// An empty catalog would otherwise leave a new mapping stuck in creating.
+	// A replay must still go through the store's original key and payload checks.
+	if catalog, ok := s.runtime.(openMausBotCreationCatalog); ok {
+		ready, catalogErr := catalog.HasOpenMausBotCreationModel(principal.UserID)
+		if !ready || catalogErr != nil {
+			if _, readErr := s.store.GetOpenMausBot(ctx, principal.UserID, id); readErr != nil {
+				if domain.CodeOf(readErr) != domain.CodeNotFound {
+					return OpenMausBot{}, false, readErr
+				}
+				if catalogErr != nil {
+					return OpenMausBot{}, false, openMausBotUnavailable(catalogErr)
+				}
+				missing := domain.NewError(domain.CodeConflict, "A verified text model is required to create a Bot")
+				missing.Details["reason"] = "bot_text_model_required"
+				return OpenMausBot{}, false, missing
+			}
+		}
+	}
 	value, replayed, err := s.store.ReserveOpenMausBot(ctx, principal.UserID, id, command.IdempotencyKey, digest[:], command.Name, command.Description)
 	if err != nil {
 		return OpenMausBot{}, false, err

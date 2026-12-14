@@ -170,7 +170,7 @@ func registerOpenMausBotDesktopBusinessFixture(router *gin.Engine) {
 			skills = append(skills, map[string]any{"name": "synthetic-summary-skill", "enabled": true})
 		}
 		c.JSON(http.StatusOK, gin.H{
-			"bot_id": botID, "display_name": bot["name"], "model_id": "synthetic-model",
+			"bot_id": botID, "display_name": bot["name"], "model_id": "p1234567",
 			"skills": skills, "skills_complete": true, "memory_index_bytes": 2048,
 			"tools": []any{}, "tools_available": false, "tools_blocked_by": []string{"T09", "T10"},
 		})

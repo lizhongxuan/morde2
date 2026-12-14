@@ -500,8 +500,9 @@ export function updateOpenMausBot(input: { id: string; name: string; description
 /** Changes a Bot to use one of the current user's verified Morde model connections. Only the connection ID crosses the Bot bridge. */
 export async function updateOpenMausBotModel(input: { id: string; modelID: string }): Promise<void> {
   const path = `/api/bots/${encodeURIComponent(input.id)}/model`;
+  const selection: components['schemas']['OpenMausBotModelSelection'] = { instanceId: 'morde', model: input.modelID };
   const value = await requestOpenMausBotJSON<unknown>(path, {
-    method: 'PATCH', body: JSON.stringify({ instanceId: 'morde', model: input.modelID }),
+    method: 'PATCH', body: JSON.stringify(selection),
   });
   const bot = isRecord(value) && isRecord(value.bot) ? value.bot : null;
   const modelSelection = bot && isRecord(bot.modelSelection) ? bot.modelSelection : null;

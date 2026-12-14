@@ -121,6 +121,18 @@ func putOpenMausBotResourceGrant(service OpenMausBotResourceGrantService) gin.Ha
 			writeError(c, domain.InvalidArgument("expected_version", "a non-negative expected resource grant version is required"))
 			return
 		}
+		// Keep the public grant contract aligned with the currently available
+		// read-only execution tools. Never silently downgrade a mixed request.
+		for _, permission := range body.Permissions {
+			if !permission.Valid() {
+				writeError(c, domain.InvalidArgument("permissions", "unknown resource permission"))
+				return
+			}
+			if permission != app.OpenMausBotResourceRead {
+				writeError(c, domain.NewError(domain.CodeForbidden, "this runtime only permits read grants"))
+				return
+			}
+		}
 		grant, err := service.Put(c.Request.Context(), principal, app.PutOpenMausBotResourceGrantCommand{
 			BotID: botID, HostID: hostID, WorkspaceID: workspaceID, Permissions: body.Permissions,
 			ExpectedVersion: *body.ExpectedVersion,

@@ -380,3 +380,17 @@ func TestOpenMausBotBusinessRoutesScopeAndConfirmDestructiveAction(t *testing.T)
 		}
 	}
 }
+
+func TestOpenMausBotCreationModelRefusalExposesOnlySafeReason(t *testing.T) {
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/bots", nil)
+	err := domain.NewError(domain.CodeConflict, "synthetic internal details")
+	err.Details["reason"] = "bot_text_model_required"
+	err.Details["other"] = "private"
+	writeError(c, err)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"reason":"bot_text_model_required"`) ||
+		strings.Contains(response.Body.String(), "private") || strings.Contains(response.Body.String(), "synthetic internal") {
+		t.Fatalf("unexpected refusal: %d %s", response.Code, response.Body)
+	}
+}

@@ -100,13 +100,13 @@ func TestOpenMausBotResourceGrantRoutesListPutAndRevokeExactScope(t *testing.T) 
 	}
 
 	putPath := path + "/" + openMausBotResourceAPIHostID + "/" + openMausBotResourceAPIWorkspaceID
-	putRequest := httptest.NewRequest(http.MethodPut, putPath, strings.NewReader(`{"permissions":["read","terminal"],"expected_version":2}`))
+	putRequest := httptest.NewRequest(http.MethodPut, putPath, strings.NewReader(`{"permissions":["read"],"expected_version":2}`))
 	putRequest.Header.Set("Content-Type", "application/json")
 	put := httptest.NewRecorder()
 	router.ServeHTTP(put, putRequest)
 	if put.Code != http.StatusOK || service.putCalls != 1 || service.putCommand.BotID != openMausBotResourceAPIBotID ||
 		service.putCommand.HostID != openMausBotResourceAPIHostID || service.putCommand.WorkspaceID != openMausBotResourceAPIWorkspaceID ||
-		service.putCommand.ExpectedVersion != 2 || len(service.putCommand.Permissions) != 2 {
+		service.putCommand.ExpectedVersion != 2 || len(service.putCommand.Permissions) != 1 || service.putCommand.Permissions[0] != app.OpenMausBotResourceRead {
 		t.Fatalf("put resource grant = %d %s command=%#v", put.Code, put.Body, service.putCommand)
 	}
 
@@ -117,6 +117,21 @@ func TestOpenMausBotResourceGrantRoutesListPutAndRevokeExactScope(t *testing.T) 
 		service.revokeCmd.BotID != openMausBotResourceAPIBotID || service.revokeCmd.HostID != openMausBotResourceAPIHostID ||
 		service.revokeCmd.WorkspaceID != openMausBotResourceAPIWorkspaceID {
 		t.Fatalf("revoke resource grant = %d %s command=%#v", revoked.Code, revoked.Body, service.revokeCmd)
+	}
+}
+
+func TestOpenMausBotResourceGrantRoutesRejectUnavailablePermissions(t *testing.T) {
+	service := &openMausBotResourceGrantServiceStub{}
+	router := openMausBotResourceGrantTestRouter(service)
+	path := "/api/bots/" + openMausBotResourceAPIBotID + "/resource-grants/" + openMausBotResourceAPIHostID + "/" + openMausBotResourceAPIWorkspaceID
+	for _, permissions := range []string{`["write"]`, `["terminal"]`, `["ui"]`, `["read","terminal"]`} {
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"permissions":`+permissions+`,"expected_version":0}`))
+		req.Header.Set("Content-Type", "application/json")
+		result := httptest.NewRecorder()
+		router.ServeHTTP(result, req)
+		if result.Code != http.StatusForbidden || service.putCalls != 0 || !strings.Contains(result.Body.String(), "forbidden") {
+			t.Fatalf("unsupported grant %s: status=%d body=%s calls=%d", permissions, result.Code, result.Body, service.putCalls)
+		}
 	}
 }
 

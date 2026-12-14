@@ -153,7 +153,7 @@ paths:
       tags: [Bot engine]
       operationId: createOpenMausBot
       summary: Create an OpenMausBot for the current Morde user
-      description: The same Idempotency-Key and request body return the same Morde Bot ID. The Morde ID is also reserved in the user's isolated upstream runtime before creation is reported as successful.
+      description: The same Idempotency-Key and request body return the same Morde Bot ID. The Morde ID is also reserved in the user's isolated upstream runtime before creation is reported as successful. For a new managed Bot an empty verified text model catalog returns 409 with details.reason bot_text_model_required before reservation. Existing receipts remain replayable.
       security: [{ portalSession: [] }, { clientCredential: [] }]
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
@@ -286,7 +286,7 @@ paths:
       tags: [Bot engine]
       operationId: putOpenMausBotResourceGrant
       summary: Set one Bot's exact permissions for a Host and Workspace
-      description: Requires current user delegation for each requested permission. expected_version 0 creates a grant; a positive version uses compare-and-swap. Empty permissions are rejected; use DELETE to revoke.
+      description: Requires current user delegation for each requested permission. The current runtime accepts read only. Requests containing write, terminal or ui are rejected in full with 403 until isolated executors are available. An expected_version of 0 creates a grant. A positive version uses compare-and-swap. Use DELETE to revoke.
       security: [{ portalSession: [] }, { clientCredential: [] }]
       requestBody:
         required: true
@@ -661,6 +661,47 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/bots/{id}/model:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^bot_[a-f0-9]{32}$' }
+    patch:
+      tags: [Bot engine]
+      operationId: setOpenMausBotModel
+      summary: Set the default model for one owned Bot
+      description: Requires openmausbot_model_write and an active Bot. Only the owner's verified text connections can be selected. Success requires a matching runtime readback. Reload settings-summary after an uncertain response.
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenMausBotModelSelection' }
+      responses:
+        '200':
+          description: Confirmed model selection
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [bot]
+                properties:
+                  bot:
+                    type: object
+                    additionalProperties: false
+                    required: [id, modelSelection]
+                    properties:
+                      id: { type: string, pattern: '^bot_[a-f0-9]{32}$' }
+                      modelSelection: { $ref: '#/components/schemas/OpenMausBotModelSelection' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /api/bots/{id}/settings-summary:
@@ -14806,6 +14847,13 @@ components:
         name: { type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
         enabled: { type: boolean }
       additionalProperties: false
+    OpenMausBotModelSelection:
+      type: object
+      additionalProperties: false
+      required: [instanceId, model]
+      properties:
+        instanceId: { type: string, enum: [morde] }
+        model: { type: string, pattern: '^p[a-z0-9]{7}$' }
     OpenMausBotSettingsSummary:
       type: object
       required: [bot_id, display_name, skills, skills_complete, memory_index_bytes, tools, tools_available, tools_blocked_by]

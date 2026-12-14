@@ -9,6 +9,7 @@ export type OpenMausBotOutboxEntry = {
   state: OpenMausBotOutboxState;
   createdAt: number;
   sendingAt?: number;
+  attemptID?: string;
   error?: string;
 };
 
@@ -90,9 +91,22 @@ export function recoverStaleOpenMausBotSendingEntries(entries: OpenMausBotOutbox
     changed = true;
     const recoveredEntry = { ...entry, state: 'unknown' as const };
     delete recoveredEntry.sendingAt;
+    delete recoveredEntry.attemptID;
     return recoveredEntry;
   });
   return changed ? recovered : entries;
+}
+
+// Recheck only while an active transmission could become stale. Reading the
+// queue may release an expired claim but never starts a network request.
+export function nextOutboxRecovery(entries: OpenMausBotOutboxEntry[] | undefined): number | false {
+  let next = Infinity;
+  for (const entry of entries ?? []) {
+    if (entry.state !== 'sending') continue;
+    const started = entry.sendingAt ?? entry.createdAt;
+    if (Number.isFinite(started)) next = Math.min(next, started + staleSendingAfterMs);
+  }
+  return Number.isFinite(next) ? Math.max(100, next - Date.now()) : false;
 }
 
 export const openMausBotMessageOutbox: OpenMausBotOutboxStorage = new IndexedDBOpenMausBotOutbox();

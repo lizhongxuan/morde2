@@ -164,3 +164,38 @@ func validOpenMausBotSettingsSkillName(value string) bool {
 	}
 	return true
 }
+
+// Model binding is the only writable setting exposed by this port.
+type OpenMausBotModelWriter interface {
+	OpenMausBotModelWriteEnabled() bool
+	SetOpenMausBotModel(ctx context.Context, ownerID, botID, modelID string) error
+}
+
+func (s *OpenMausBotService) OpenMausBotModelWriteEnabled() bool {
+	if s == nil {
+		return false
+	}
+	writer, ok := s.runtime.(OpenMausBotModelWriter)
+	return ok && writer.OpenMausBotModelWriteEnabled()
+}
+
+func (s *OpenMausBotService) SetBotModel(ctx context.Context, principal identity.Principal, botID, modelID string) error {
+	if err := validateConversationPrincipal(principal, identity.ScopeTaskSubmit); err != nil {
+		return err
+	}
+	if !domain.ValidModelConnectionID(modelID) {
+		return domain.InvalidArgument("model", "Expected a Morde connection identifier")
+	}
+	bot, err := s.activeBot(ctx, principal.UserID, botID)
+	if err != nil {
+		return err
+	}
+	writer, ok := s.runtime.(OpenMausBotModelWriter)
+	if !ok || !writer.OpenMausBotModelWriteEnabled() {
+		return domain.NewError(domain.CodeHostNotReady, "Managed model selection is unavailable")
+	}
+	if err := writer.SetOpenMausBotModel(ctx, principal.UserID, bot.RuntimeID, modelID); err != nil {
+		return openMausBotUnavailable(err)
+	}
+	return nil
+}

@@ -6,6 +6,15 @@ import { getOpenMausBotConversationRequest, respondOpenMausBotConversationReques
 import { openMausBotOutboxScope } from '../app/openmausbot-message-outbox';
 import { openMausBotRequestActionLedger, type OpenMausBotRequestAction } from '../app/openmausbot-request-action-ledger';
 
+function settledLabel(answer: string) {
+  switch (answer.toLowerCase()) {
+    case 'allow': case 'allowed': return '已允许';
+    case 'deny': case 'denied': return '已拒绝';
+    case 'answer': case 'answered': return '已答复';
+    default: return '状态已变化';
+  }
+}
+
 function requestQueryKey(userID: string, botID: string, conversationID: string, requestID: string) {
   return ['openmausbot-request', userID, botID, conversationID, requestID] as const;
 }
@@ -86,9 +95,11 @@ export function OpenMausBotRequestCard(props: {
       }, storageError: '本地操作状态暂未更新。为避免重复提交，处理按钮保持锁定；请重新读取状态。' });
     }
   };
+  const expectedMessageID = props.expected?.message_id;
   useEffect(() => {
     if (!actionReady || !actionRecord || request.data?.bot_id !== botID || request.data.conversation_id !== conversationID ||
-      request.data.request_id !== requestID || request.data.state === 'pending') return;
+      request.data.request_id !== requestID || request.data.state !== 'settled' || !request.isSuccess || request.isFetching ||
+      (expectedMessageID !== undefined && request.data.message_id !== expectedMessageID)) return;
     let active = true;
     void openMausBotRequestActionLedger.resolve(actionIdentity).then(() => {
       if (!active) return;
@@ -98,7 +109,7 @@ export function OpenMausBotRequestCard(props: {
       updateActionView({ storageError: '服务端已显示请求结束，但本地操作记录未能清除。重新读取后可再次核对。' });
     });
     return () => { active = false; };
-  }, [actionIdentity, actionReady, actionRecord, botID, conversationID, request.data, requestID, updateActionView]);
+  }, [actionIdentity, actionReady, actionRecord, botID, conversationID, expectedMessageID, request.data, request.isFetching, request.isSuccess, requestID, updateActionView]);
   const response = useMutation({
     mutationFn: respondOpenMausBotConversationRequest,
     onSuccess: async (receipt) => {
@@ -173,8 +184,8 @@ export function OpenMausBotRequestCard(props: {
     {request.isSuccess && matchesScope && <>
       {value.summary && <p>{value.summary}</p>}
       {value.tool && <p className="muted">操作：{value.tool}</p>}
-      {value.state === 'read_only' && <p className="muted" role="status">此类请求暂不支持通过 Morde 处理。{value.read_only_reason}</p>}
-      {value.state === 'settled' && <p className="muted" role="status">此请求已结束：{value.answered || '状态已变化'}{value.answered_text ? ` · ${value.answered_text}` : ''}</p>}
+      {value.state === 'read_only' && <p className="muted" role="status">此类请求暂不支持通过 Morde 处理。请在原会话中核对请求。</p>}
+      {value.state === 'settled' && <p className="muted" role="status">此请求已结束：{settledLabel(value.answered)}{value.answered_text ? ` · ${value.answered_text}` : ''}</p>}
       {canRespond && value.kind === 'permission' && <div className="omb-request-actions">
         <button type="button" className="button button-primary button-small" disabled={response.isPending || !actionReady}
           onClick={() => void submit('allow')}>{response.isPending ? '正在提交…' : '允许'}</button>
@@ -193,8 +204,13 @@ export function OpenMausBotRequestCard(props: {
         updateActionView({ message: '正在重新核对请求和会话…' });
         void request.refetch().then(async (result) => {
           await client.invalidateQueries({ queryKey: messageQueryKey(userID, botID, conversationID) });
-          if (result.isSuccess && result.data?.bot_id === botID && result.data.conversation_id === conversationID && result.data.request_id === requestID) {
-            updateActionView({ message: result.data.state === 'pending' ? '重新读取后请求仍待处理；操作继续锁定，避免重复提交。' : '已读取请求结束状态，正在清除本地锁定。' });
+          if (result.isSuccess && result.data?.bot_id === botID && result.data.conversation_id === conversationID && result.data.request_id === requestID &&
+              (expectedMessageID === undefined || result.data.message_id === expectedMessageID)) {
+            if (result.data.state !== 'settled') {
+              updateActionView({ message: result.data.state === 'pending'
+                ? '重新读取后请求仍待处理。操作继续锁定，避免重复提交。'
+                : '无法确认操作结果。已保留提交记录，请稍后重新核对。' });
+            }
           } else {
             updateActionView({ message: '仍无法确认请求状态，请稍后重新读取。' });
           }

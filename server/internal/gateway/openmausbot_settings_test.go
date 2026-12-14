@@ -101,13 +101,16 @@ func TestOpenMausBotSettingsSnapshotRejectsInvalidBotIdentityAndMemoryMetadata(t
 	}
 }
 
-func TestOpenMausBotSettingsPathAndMethodAllowlistIsReadOnly(t *testing.T) {
+func TestOpenMausBotSettingsPathAndMethodAllowlist(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		method string
 		path   string
 		valid  bool
 	}{
+		{name: "managed model change", method: http.MethodPatch, path: "/api/bots/" + openMausBotMessageTestBot + "/model", valid: true},
+		{name: "model post denied", method: http.MethodPost, path: "/api/bots/" + openMausBotMessageTestBot + "/model"},
+		{name: "model query denied", method: http.MethodPatch, path: "/api/bots/" + openMausBotMessageTestBot + "/model?force=1"},
 		{name: "get bot settings", method: http.MethodGet, path: "/api/bots/" + openMausBotMessageTestBot + "?messages=0", valid: true},
 		{name: "get bot skills", method: http.MethodGet, path: "/api/bots/" + openMausBotMessageTestBot + "/skills", valid: true},
 		{name: "get memory capacity", method: http.MethodGet, path: "/api/bots/" + openMausBotMessageTestBot + "/memory/capacity", valid: true},

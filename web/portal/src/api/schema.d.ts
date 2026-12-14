@@ -59,7 +59,7 @@ export interface paths {
         put?: never;
         /**
          * Create an OpenMausBot for the current Morde user
-         * @description The same Idempotency-Key and request body return the same Morde Bot ID. The Morde ID is also reserved in the user's isolated upstream runtime before creation is reported as successful.
+         * @description The same Idempotency-Key and request body return the same Morde Bot ID. The Morde ID is also reserved in the user's isolated upstream runtime before creation is reported as successful. For a new managed Bot an empty verified text model catalog returns 409 with details.reason bot_text_model_required before reservation. Existing receipts remain replayable.
          */
         post: operations["createOpenMausBot"];
         delete?: never;
@@ -128,7 +128,7 @@ export interface paths {
         get?: never;
         /**
          * Set one Bot's exact permissions for a Host and Workspace
-         * @description Requires current user delegation for each requested permission. expected_version 0 creates a grant; a positive version uses compare-and-swap. Empty permissions are rejected; use DELETE to revoke.
+         * @description Requires current user delegation for each requested permission. The current runtime accepts read only. Requests containing write, terminal or ui are rejected in full with 403 until isolated executors are available. An expected_version of 0 creates a grant. A positive version uses compare-and-swap. Use DELETE to revoke.
          */
         put: operations["putOpenMausBotResourceGrant"];
         post?: never;
@@ -310,6 +310,28 @@ export interface paths {
          * @description Sets an explicit desired state for a routine belonging to the mapped runtime Bot. The expected_updated_at value is the Unix millisecond revision from the routine summary. If the routine already has the requested state, the current state is returned for safe retry; otherwise a revision mismatch returns conflict. Only personal Bot routines can be changed.
          */
         patch: operations["setOpenMausBotRoutineEnabled"];
+        trace?: never;
+    };
+    "/api/bots/{id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set the default model for one owned Bot
+         * @description Requires openmausbot_model_write and an active Bot. Only the owner's verified text connections can be selected. Success requires a matching runtime readback. Reload settings-summary after an uncertain response.
+         */
+        patch: operations["setOpenMausBotModel"];
         trace?: never;
     };
     "/api/bots/{id}/settings-summary": {
@@ -10649,6 +10671,11 @@ export interface components {
             name: string;
             enabled: boolean;
         };
+        OpenMausBotModelSelection: {
+            /** @enum {string} */
+            instanceId: "morde";
+            model: string;
+        };
         OpenMausBotSettingsSummary: {
             bot_id: string;
             display_name: string;
@@ -15083,6 +15110,44 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setOpenMausBotModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenMausBotModelSelection"];
+            };
+        };
+        responses: {
+            /** @description Confirmed model selection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        bot: {
+                            id: string;
+                            modelSelection: components["schemas"]["OpenMausBotModelSelection"];
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };

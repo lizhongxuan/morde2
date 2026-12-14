@@ -121,7 +121,7 @@ export async function requestFetch(input: RequestInfo | URL, init?: RequestInit)
     detail: { request_id: headers.get("X-Request-Id"), trace_id: responseTraceID, status: response.status },
   }));
   window.dispatchEvent(new CustomEvent(response.status >= 500 ? "morde:api-network-error" : "morde:api-network-recovered", {
-    detail: { source: "request" },
+    detail: { source: "request", status: response.status },
   }));
   const path = new URL(typeof input === "string" || input instanceof URL ? input : input.url, window.location.origin).pathname;
   if (response.status === 401 && path !== "/api/auth/login" && path !== "/api/me" && window.location.pathname !== "/login") {

@@ -670,3 +670,41 @@ func TestMainConversationEnsureOpenAPIUsesRegisteredPath(t *testing.T) {
 		t.Fatal("Portal OpenAPI main conversation ensure path does not match the registered POST route")
 	}
 }
+
+type managedModelBusinessStub struct {
+	openMausBotBusinessServiceStub
+	modelSelectionAPIStub
+}
+
+func TestCapabilitiesExposeManagedBotSelectionOnlyWhenReady(t *testing.T) {
+	deps := newServices().deps()
+	deps.ClientLogin = &clientLoginHTTPStub{}
+	deps.ModelConnections = &modelConnectionManagerStub{}
+	gateway := &modelGatewayContractStub{}
+	deps.ModelGateway = gateway
+	service := &managedModelBusinessStub{}
+	deps.OpenMausBots = service
+	options := validOptions()
+	options.ServiceInstanceID = "9f0de095-66ba-49c6-a87b-0c527f4f81a1"
+	check := func(want bool) {
+		t.Helper()
+		router, err := New(deps, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := request(router, http.MethodGet, "/api/capabilities", "", "", "")
+		var result capabilitiesResponse
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil ||
+			slices.Contains(result.SupportedFeatures, "openmausbot_model_write") != want {
+			t.Fatalf("capabilities %d %s", response.Code, response.Body)
+		}
+	}
+	check(false)
+	service.enabled = true
+	check(true)
+	deps.ModelGateway = nil
+	check(false)
+	deps.ModelGateway = gateway
+	deps.ModelConnections = nil
+	check(false)
+}

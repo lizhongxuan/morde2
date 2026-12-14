@@ -23,7 +23,10 @@ import (
 const testOpenMausBotManagerCapability = "morde_test_manager_capability_0123456789"
 
 func TestOpenMausBotManagerSeparatesUsersAndPersistsState(t *testing.T) {
-	root := t.TempDir()
+	root, err := ensurePrivateDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	manager := &OpenMausBotManager{dataRoot: root}
 	firstKey := openMausBotUserKey("u1234567")
 	secondKey := openMausBotUserKey("u7654321")
@@ -70,7 +73,10 @@ func TestOpenMausBotManagerSeparatesUsersAndPersistsState(t *testing.T) {
 }
 
 func TestOpenMausBotManagerRefusesDataWithoutState(t *testing.T) {
-	root := t.TempDir()
+	root, err := ensurePrivateDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	key := openMausBotUserKey("u1234567")
 	data := filepath.Join(root, key, "data")
 	if err := os.MkdirAll(data, 0o700); err != nil {
@@ -465,9 +471,9 @@ func TestOpenMausBotManagerStartsTwoIsolatedRuntimes(t *testing.T) {
 		ModelIDsForUser: func(userID string) ([]string, error) {
 			switch userID {
 			case "u1234567":
-				return []string{"p1234567"}, nil
+				return []string{"p1234567", "p2222222"}, nil
 			case "u7654321":
-				return []string{"p7654321"}, nil
+				return []string{"p7654321", "p3333333"}, nil
 			default:
 				return nil, nil
 			}
@@ -482,6 +488,7 @@ func TestOpenMausBotManagerStartsTwoIsolatedRuntimes(t *testing.T) {
 	users := []string{"u1234567", "u7654321"}
 	botIDs := []string{"bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bot_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 	modelIDs := []string{"p1234567", "p7654321"}
+	selected := []string{"p2222222", "p3333333"}
 	states := make([]openMausBotInstanceState, 0, len(users))
 	for _, userID := range users {
 		handler, err := manager.HandlerForUser(userID)
@@ -504,6 +511,12 @@ func TestOpenMausBotManagerStartsTwoIsolatedRuntimes(t *testing.T) {
 		}
 		if status := patchSyntheticBotModel(handler, botID, otherModelID); status != http.StatusBadRequest {
 			t.Fatalf("user %q selected another user's model %q: HTTP %d", userID, otherModelID, status)
+		}
+		if err := manager.SetOpenMausBotModel(context.Background(), userID, botID, selected[index]); err != nil {
+			t.Fatalf("set and verify a new model: %v", err)
+		}
+		if err := manager.SetOpenMausBotModel(context.Background(), userID, botID, otherModelID); domain.CodeOf(err) != domain.CodeForbidden {
+			t.Fatalf("other user's model was not refused: %v", err)
 		}
 		key := openMausBotUserKey(userID)
 		manager.mu.Lock()
@@ -555,8 +568,8 @@ func TestOpenMausBotManagerStartsTwoIsolatedRuntimes(t *testing.T) {
 			t.Fatalf("reuse runtime after Portal restart for %q: %v", userID, err)
 		}
 		status, body := getSyntheticBotList(handler)
-		if status != http.StatusOK || !syntheticBotHasModelSelection(body, botIDs[i], modelIDs[i]) {
-			t.Fatalf("reused runtime for %q = %d %q, want Bot %q using Morde model %q", userID, status, body, botIDs[i], modelIDs[i])
+		if status != http.StatusOK || !syntheticBotHasModelSelection(body, botIDs[i], selected[i]) {
+			t.Fatalf("reused runtime for %q = %d %q, want Bot %q using Morde model %q", userID, status, body, botIDs[i], selected[i])
 		}
 		key := openMausBotUserKey(userID)
 		restartedManager.mu.Lock()
@@ -618,6 +631,16 @@ func TestOpenMausBotManagerCreatesUserScopedBots(t *testing.T) {
 	}
 	manager, err := NewOpenMausBotManager(OpenMausBotManagerOptions{
 		ProjectRoot: projectRoot, DataRoot: t.TempDir(), NodeBinary: nodeBinary, StartupTimeout: 45 * time.Second,
+		ModelGatewayURL: "http://127.0.0.1:8080/api/model/v1",
+		ModelIDsForUser: func(id string) ([]string, error) {
+			if id == "u1234567" {
+				return []string{"p1234567"}, nil
+			}
+			if id == "u7654321" {
+				return []string{"p7654321"}, nil
+			}
+			return nil, nil
+		},
 	})
 	if err != nil {
 		t.Skipf("local OpenMausBot runtime is unavailable: %v", err)
@@ -626,6 +649,9 @@ func TestOpenMausBotManagerCreatesUserScopedBots(t *testing.T) {
 	ctx := context.Background()
 	const alice = "u1234567"
 	const bob = "u7654321"
+	if ready, err := manager.HasOpenMausBotCreationModel("u8888888"); err != nil || ready {
+		t.Fatalf("empty model catalog was not detected: ready=%t err=%v", ready, err)
+	}
 	aliceFirst, err := manager.EnsureOpenMausBot(ctx, alice, "bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Alice synthetic one", "Local test")
 	if err != nil || aliceFirst.Name != "Alice synthetic one" {
 		t.Fatalf("create Alice Bot: value=%+v err=%v", aliceFirst, err)

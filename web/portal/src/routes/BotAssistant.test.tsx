@@ -115,7 +115,7 @@ beforeEach(() => {
   vi.mocked(listOpenMausBotTasks).mockResolvedValue({ items: [], next_cursor: null, has_more: false, as_of: '2026-12-13T01:00:00Z', history_window_days: 30, truncated: false } satisfies OpenMausBotTaskPage);
   vi.mocked(listOpenMausBotMessages).mockResolvedValue({ items: [], deliveries: [], has_more: false, active_leaf_id: null, active_client_message_id: null });
   vi.mocked(openOpenMausBotConversationEvents).mockResolvedValue(hangingEventStream());
-  vi.mocked(sendOpenMausBotMessage).mockResolvedValue({ client_message_id: 'client-message-0001', state: 'accepted', queued: false });
+  vi.mocked(sendOpenMausBotMessage).mockImplementation(async ({ clientMessageID }) => ({ client_message_id: clientMessageID, state: 'accepted', queued: false }));
   vi.mocked(getOpenMausBotConversationRequest).mockResolvedValue(permissionRequest);
   vi.mocked(respondOpenMausBotConversationRequest).mockResolvedValue({ request_id: 'req_0001', state: 'submitted' });
   vi.mocked(stopOpenMausBotMessage).mockResolvedValue({ client_message_id: 'client-message-0001', state: 'stop_requested' });
@@ -385,6 +385,24 @@ describe('Morde Bot assistant', () => {
     expect(updateOpenMausBotModel).not.toHaveBeenCalled();
   });
 
+  it('requires a verified text model before creation and keeps the form during a catalog retry', async () => {
+    vi.mocked(portalApi.availableModels).mockResolvedValue({ ...availableModels, items: [] });
+    const user = userEvent.setup();
+    renderAssistant();
+    await screen.findByRole('heading', { name: '需求评审' });
+    await user.click(screen.getByRole('button', { name: '创建 Bot' }));
+    const dialog = within(screen.getByRole('dialog', { name: '创建 Bot' }));
+    await user.type(dialog.getByLabelText('名称'), '保留名称');
+    expect(await dialog.findByRole('link', { name: '配置并验证文本模型' })).toHaveAttribute('href', '/connections');
+    const create = dialog.getByRole('button', { name: '创建' });
+    expect(create).toBeDisabled();
+    expect(createOpenMausBot).not.toHaveBeenCalled();
+    vi.mocked(portalApi.availableModels).mockResolvedValue(availableModels);
+    await user.click(dialog.getByRole('button', { name: '重新检查' }));
+    await waitFor(() => expect(create).toBeEnabled());
+    expect(dialog.getByLabelText('名称')).toHaveValue('保留名称');
+  });
+
   it('explains when no verified text model is available', async () => {
     vi.mocked(portalApi.availableModels).mockResolvedValue({ ...availableModels, items: [availableModels.items[2]!] });
     const user = userEvent.setup();
@@ -552,6 +570,55 @@ describe('Morde Bot assistant', () => {
     expect(listOpenMausBotMessages).toHaveBeenCalledWith({ botID: botA.id, conversationID: conversationA.id, limit: 100, before: undefined });
   });
 
+  it('preserves a conflicting local draft when an older message has the same ID', async () => {
+    const scope = openMausBotOutboxScope('u1234567');
+    const pending = {
+      botID: botA.id, conversationID: conversationA.id, clientMessageID: 'collision-id-0001',
+      idempotencyKey: 'collision-key-0001', text: '本地未发出的不同正文', state: 'unknown' as const, createdAt: Date.now(),
+    };
+    await openMausBotMessageOutbox.update(scope, () => [pending]);
+    vi.mocked(listOpenMausBotMessages).mockResolvedValue({
+      items: [{ id: 'msg_remote_01', role: 'user', kind: 'text', text: '已提交的原消息',
+        delivery_state: 'accepted', client_message_id: pending.clientMessageID }],
+      deliveries: [], has_more: false, active_leaf_id: null, active_client_message_id: null,
+    });
+    renderAssistant();
+    expect(await screen.findByText('已提交的原消息')).toBeInTheDocument();
+    expect(await screen.findByText(/消息编号相同但内容不同/u)).toBeInTheDocument();
+    expect(screen.getByText(pending.text)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '用原消息重试' })).not.toBeInTheDocument();
+    expect(await openMausBotMessageOutbox.read(scope)).toEqual([pending]);
+    expect(sendOpenMausBotMessage).not.toHaveBeenCalled();
+  });
+
+  it('does not attribute another message receipt to the current send', async () => {
+    vi.mocked(sendOpenMausBotMessage).mockResolvedValueOnce({ client_message_id: 'unrelated_0001', state: 'accepted', queued: false });
+    const user = userEvent.setup();
+    renderAssistant();
+    await user.type(await screen.findByLabelText('消息内容'), '验证回执归属');
+    await user.click(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('结果待核对')).toBeInTheDocument();
+    expect(screen.queryByText('已提交')).not.toBeInTheDocument();
+    expect(sendOpenMausBotMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not let a late failure overwrite a receipt accepted in another window', async () => {
+    const scope = openMausBotOutboxScope('u1234567');
+    const user = userEvent.setup();
+    let fail!: () => void;
+    vi.mocked(sendOpenMausBotMessage).mockImplementationOnce(() => new Promise((_, reject) => {
+      fail = () => reject(new TypeError('connection lost'));
+    }));
+    renderAssistant();
+    await user.type(await screen.findByLabelText('消息内容'), '另一窗口已经确认');
+    await user.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(fail).toBeTypeOf('function'));
+    await openMausBotMessageOutbox.update(scope, items => items.map(item => ({ ...item, state: 'accepted' })));
+    await act(async () => fail());
+    expect(await screen.findByText('已提交')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '用原消息重试' })).not.toBeInTheDocument();
+  });
+
   it('keeps sending paused and preserves the draft when the local message queue cannot be read', async () => {
     const scope = openMausBotOutboxScope('u1234567');
     const pendingEntry = {
@@ -705,13 +772,22 @@ describe('Morde Bot assistant', () => {
   it('keeps task activity out of the transcript while showing it in the separate task sidebar', async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1120 });
     vi.mocked(listOpenMausBotMessages).mockResolvedValue({
-      items: [{ id: 'activity_0001', role: 'bot', kind: 'activity', text: '正在等待授权后继续' }],
+      items: [
+        { id: 'activity_0001', role: 'bot', kind: 'activity', text: '正在等待授权后继续' },
+        { id: 'reply_0001', role: 'bot', kind: 'text', text: '正常答复包含 [digest]' },
+        { id: 'digest_0001', role: 'bot', kind: 'digest', text: '正常答复包含 [digest]' },
+        { id: 'plan_0001', role: 'bot', kind: 'routine.run', text: '仅计划执行记录' },
+        { id: 'goal_0001', role: 'bot', kind: 'goal.run', text: '仅目标执行记录' },
+        { id: 'compact_0001', role: 'bot', kind: 'compaction', text: '仅压缩记录' },
+      ],
       deliveries: [], has_more: false, active_leaf_id: null, active_client_message_id: null,
     });
     renderAssistant();
     await screen.findByRole('heading', { name: '需求评审' });
 
     const transcript = screen.getByRole('log');
+    expect(await within(transcript).findAllByText('正常答复包含 [digest]')).toHaveLength(1);
+    expect(within(transcript).queryByText(/仅计划执行记录|仅目标执行记录|仅压缩记录/u)).toBeNull();
     expect(within(transcript).queryByText('正在等待授权后继续')).not.toBeInTheDocument();
     expect(within(transcript).queryByText('Bot 执行状态已更新。')).not.toBeInTheDocument();
     expect(screen.getByRole('complementary', { name: '任务动态工作区' })).toBeInTheDocument();
@@ -961,10 +1037,19 @@ describe('Morde Bot assistant', () => {
     expect(respondOpenMausBotConversationRequest).toHaveBeenCalledTimes(1);
 
     vi.mocked(getOpenMausBotConversationRequest).mockResolvedValue({
+      ...permissionRequest, kind: 'unknown', state: 'read_only', read_only_reason: 'synthetic upstream reason',
+    });
+    await user.click(recheck);
+    expect(await screen.findByText(/无法确认操作结果。已保留提交记录/u)).toBeInTheDocument();
+    expect(screen.queryByText(/synthetic upstream reason/u)).toBeNull();
+    expect(await openMausBotRequestActionLedger.read(identity)).toMatchObject({ state: 'unknown' });
+    expect(screen.queryByRole('button', { name: '允许' })).toBeNull();
+
+    vi.mocked(getOpenMausBotConversationRequest).mockResolvedValue({
       ...permissionRequest, state: 'settled', answered: 'allowed', answered_text: '',
     });
     await user.click(screen.getByRole('button', { name: '重新核对状态' }));
-    expect(await screen.findByText('此请求已结束：allowed')).toBeInTheDocument();
+    expect(await screen.findByText('此请求已结束：已允许')).toBeInTheDocument();
     await waitFor(async () => expect(await openMausBotRequestActionLedger.read(identity)).toBeNull());
   });
 
@@ -981,13 +1066,14 @@ describe('Morde Bot assistant', () => {
     renderAssistant(`/assistant?bot=${botA.id}&conversation=${conversationA.id}&request=req_0001`);
 
     await screen.findByText('是否允许运行此命令？');
-    await user.type(screen.getByLabelText('回复 Bot'), '按计划继续');
+    await user.type(await screen.findByLabelText('回复 Bot'), '按计划继续');
     await user.click(screen.getByRole('button', { name: '提交答复' }));
 
+    await waitFor(() => expect(respondOpenMausBotConversationRequest).toHaveBeenCalledTimes(1));
     expect(vi.mocked(respondOpenMausBotConversationRequest).mock.calls[0]?.[0]).toEqual({
       botID: botA.id, conversationID: conversationA.id, requestID: 'req_0001', behavior: 'answer', message: '按计划继续',
     });
-    expect(await screen.findByText('此请求已结束：answered · 好的')).toBeInTheDocument();
+    expect(await screen.findByText('此请求已结束：已答复 · 好的')).toBeInTheDocument();
     expect(await screen.findByText('已从服务端核对请求结束状态。')).toBeInTheDocument();
     expect(screen.queryByText(/任务已完成/u)).not.toBeInTheDocument();
   });

@@ -66,16 +66,5 @@ func TestOpenMausBotGetTimeoutIsNotNotFound(t *testing.T) {
 
 func openMausBotGETTestManager(t *testing.T, ownerID string, server *httptest.Server) *OpenMausBotManager {
 	t.Helper()
-	port, err := listenerPort(server.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := openMausBotUserKey(ownerID)
-	return &OpenMausBotManager{instances: map[string]*openMausBotManagedInstance{
-		key: {
-			handler: http.NotFoundHandler(),
-			state:   openMausBotInstanceState{Port: port, Capability: testOpenMausBotManagerCapability},
-			checked: time.Now(),
-		},
-	}}
+	return syntheticOpenMausBotManager(t, ownerID, server, testOpenMausBotManagerCapability)
 }

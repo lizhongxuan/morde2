@@ -1,3 +1,4 @@
+import { useConversationLayout } from '../app/use-conversation-layout';
 import { ConversationDraftContext, type ConversationDraft } from '../app/bot-workbench';
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,6 +9,7 @@ import { newIdempotencyKey, portalApi } from '../app/api';
 import { useAuth } from '../app/auth';
 import { getOpenMausBotSettingsSummary } from '../app/openmausbot-settings-api';
 import { ChatMarkdown } from '../components/ChatMarkdown';
+import { Modal } from '../components/Modal';
 import { MordeIcon } from '../components/MordeIcon';
 import { AssistantVoiceInput } from '../components/AssistantVoiceInput';
 import { OpenMausBotSettingsSummary } from '../components/OpenMausBotSettingsSummary';
@@ -34,12 +36,17 @@ import {
   type OpenMausBotMessageDelivery,
 } from '../app/openmausbot-api';
 import {
+  nextOutboxRecovery,
   openMausBotMessageOutbox,
   openMausBotOutboxScope,
   type OpenMausBotOutboxEntry,
 } from '../app/openmausbot-message-outbox';
 import './AssistantSidebar.css';
 import './OpenMausAssistant.css';
+
+// These runtime records belong to the task timeline, even when they repeat
+// the assistant's final text. Keep the original page for receipts and cursors.
+const executionRecordKinds = new Set(['activity', 'digest', 'routine.run', 'goal.run', 'compaction']);
 
 type DisplayMessage = {
   id: string;
@@ -146,6 +153,9 @@ function safeActionFailureMessage(error: unknown, action: string) {
 
 function safeMessageFailureMessage(error: unknown, definitelyRefused: boolean) {
   if (!definitelyRefused) {
+    if (error instanceof ApiError && (error.status === 502 || error.status === 503)) {
+      return '消息服务暂时不可用，尚未确认是否收到。恢复后请先核对会话，必要时用原消息重试。';
+    }
     return '消息结果尚未确认。请核对当前会话；如仍需尝试，使用“用原消息重试”，系统会沿用原消息编号。';
   }
   if (error instanceof ApiError) {
@@ -274,11 +284,12 @@ function OpenMausBotResourcePolicy(props: { userID: string; botID: string }) {
     retry: false,
   });
   const targets = useMemo(() => {
-    const currentGrants = grants.data?.items ?? [];
+    if (collectionAccessDenied(grants.error)) return [];
+    const currentGrants = grants.data?.items.filter(item => item.bot_id === props.botID) ?? [];
     const grantByKey = new Map(currentGrants.map((grant) => [resourceGrantTargetKey(grant.host_id, grant.workspace_id), grant]));
     const result: Array<ResourceGrantTarget & { grant?: ResourceGrant }> = [];
     const seen = new Set<string>();
-    for (const host of hosts.data?.items ?? []) {
+    for (const host of collectionAccessDenied(hosts.error) ? [] : hosts.data?.items ?? []) {
       for (const binding of host.workspaces ?? []) {
         if (binding.state !== 'active' || binding.workspace.state !== 'ready') continue;
         const key = resourceGrantTargetKey(host.id, binding.workspace.id);
@@ -294,7 +305,7 @@ function OpenMausBotResourcePolicy(props: { userID: string; botID: string }) {
         label: `Host ${grant.host_id} · Workspace ${grant.workspace_id}（仅可撤销）`, available: false, grant });
     }
     return result;
-  }, [grants.data?.items, hosts.data?.items, hosts.isPending]);
+  }, [grants.data?.items, grants.error, hosts.data?.items, hosts.error, hosts.isPending, props.botID]);
   const [targetOverrideKey, setTargetOverrideKey] = useState('');
   const defaultTarget = targets.find((target) => target.available) ??
     targets.find((target) => target.grant && !target.grant.revoked_at && target.grant.permissions.length > 0);
@@ -357,7 +368,7 @@ function OpenMausBotResourcePolicy(props: { userID: string; botID: string }) {
       <span className={activeGrant ? 'is-granted' : ''}>{grants.isPending ? '读取中' : grants.isError ? '状态未知' : activeGrant ? '已授权' : '未授权'}</span></div>
     <p className="omb-resource-policy-note">默认无权限。当前只支持读取。写入、终端和界面操作暂不可授权。</p>
     {grants.isPending && <p className="muted" role="status">正在读取资源授权…</p>}
-    {grants.isError && <p className="omb-dialog-error" role="alert">资源授权读取失败。<button type="button" className="omb-inline-action" onClick={() => void grants.refetch()}>重试</button></p>}
+    {grants.isError && <p className="omb-dialog-error" role="alert">{collectionAccessDenied(grants.error) ? '当前账号无法访问资源授权。' : <>资源授权读取失败。<button type="button" className="omb-inline-action" onClick={() => void grants.refetch()}>重试</button></>}</p>}
     {hosts.isPending && <p className="muted" role="status">正在读取可授权资源…</p>}
     {hosts.isError && <p className="omb-dialog-error" role="alert">Host / Workspace 列表读取失败，现有授权仍可撤销。<button type="button" className="omb-inline-action" onClick={() => void hosts.refetch()}>重试</button></p>}
     {hosts.isSuccess && grants.isSuccess && !targets.length && <p className="omb-resource-hint">没有可授权的 Host / Workspace。<Link to="/hosts">管理资源</Link></p>}
@@ -419,6 +430,14 @@ export function BotAssistant() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [taskPanelOpen, setTaskPanelOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 980);
   const [conversationSearch, setConversationSearch] = useState('');
+  const [messageSearch, setMessageSearch] = useState({ key: '', text: '' });
+  const menu = useRef<HTMLDetailsElement>(null);
+  const closeMenu = () => {
+    if (menu.current) {
+      menu.current.open = false;
+      menu.current.querySelector('summary')?.focus();
+    }
+  };
   const [botMenuOpen, setBotMenuOpen] = useState(false);
   const botID = useMemo(() => {
     const items = bots.data?.items ?? [];
@@ -435,12 +454,17 @@ export function BotAssistant() {
       replace: true, state: withAssistantRouteSelection(location.state),
     });
     setBotSelection({ userID, id });
+    setConversationSearch('');
+    setMessageSearch({ key: '', text: '' });
+    setRename(null);
   }, [location.hash, location.pathname, location.search, location.state, navigate, userID]);
   const setConversationID = useCallback((id: string) => {
     navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, {
       replace: true, state: withAssistantRouteSelection(location.state),
     });
     setConversationSelection({ userID, botID, id });
+    setMessageSearch({ key: '', text: '' });
+    setRename(null);
   }, [botID, location.hash, location.pathname, location.search, location.state, navigate, userID]);
   const localDrafts = useState<Record<string, ConversationDraft>>({});
   const [drafts, setDrafts] = useContext(ConversationDraftContext) ?? localDrafts;
@@ -492,7 +516,7 @@ export function BotAssistant() {
   });
   const availableModels = useQuery({
     queryKey: ['available-models', userID], queryFn: portalApi.availableModels,
-    enabled: Boolean(userID && botID), retry: false,
+    enabled: Boolean(userID && (botID || createBotDialogOpen)), retry: false,
   });
   const selectableModels = availableModels.data?.items.filter((model) => model.capabilities.text) ?? [];
   const composerModelID = botSettingsSummary.data?.bot_id === botID ? botSettingsSummary.data.model_id ?? '' : '';
@@ -528,8 +552,14 @@ export function BotAssistant() {
   const streamState = streamStatus.key === streamKey ? streamStatus.state : 'connecting';
   const settingsModelValue = settingsModelTouched ? settingsModelID : botSettingsSummary.data?.model_id ?? '';
   const selectedConversation = conversations.data?.items.find((item) => item.id === conversationID && item.bot_id === botID);
+  const layout = useConversationLayout(scope, botID);
+  const mark = layout.marks.get(conversationID);
+  const searchOpen = messageSearch.key === activeConversationKey && !!selectedConversation;
+  const needle = searchOpen ? messageSearch.text.trim().toLocaleLowerCase() : '';
   const visibleConversations = (botsAccessDenied || conversationsAccessDenied ? [] : conversations.data?.items ?? []).filter((item) =>
-    item.bot_id === botID && item.title.toLocaleLowerCase().includes(conversationSearch.trim().toLocaleLowerCase()));
+    item.bot_id === botID && (layout.marks.get(item.id) === 'archived') === layout.archived &&
+    item.title.toLocaleLowerCase().includes(conversationSearch.trim().toLocaleLowerCase()))
+    .sort((a, b) => Number(layout.marks.get(b.id) === 'pinned') - Number(layout.marks.get(a.id) === 'pinned'));
   const draftKey = scope && bot && selectedConversation ? JSON.stringify([scope, botID, conversationID]) : '';
   const currentDraft = draftKey ? drafts[draftKey] : undefined;
   const content = currentDraft?.text ?? '';
@@ -542,9 +572,12 @@ export function BotAssistant() {
   }, [location.hash, location.pathname, location.search, location.state, navigate, routeSelection]);
 
   useEffect(() => {
-    if (!taskDeepLink || !bots.data || handledTaskDeepLink.current === taskDeepLink) return;
+    if (!taskDeepLink) { handledTaskDeepLink.current = ''; return; }
+    if (!bots.data || botsAccessDenied || handledTaskDeepLink.current === taskDeepLink) return;
     let nextSelection: AssistantRouteSelection | undefined;
     if (!bots.data.items.some((item) => item.id === linkedBotID)) {
+      handledTaskDeepLink.current = taskDeepLink;
+    } else if (conversationsAccessDenied) {
       handledTaskDeepLink.current = taskDeepLink;
     } else if (!conversations.data) {
       return;
@@ -556,6 +589,7 @@ export function BotAssistant() {
       }
       handledTaskDeepLink.current = taskDeepLink;
     }
+    if (!nextSelection) notify('无法打开关联对话。请检查当前账号和会话访问权限。', 'error');
     const search = new URLSearchParams(location.search);
     search.delete('bot');
     search.delete('conversation');
@@ -563,7 +597,7 @@ export function BotAssistant() {
     navigate({ pathname: location.pathname, search: search.size ? `?${search.toString()}` : '', hash: location.hash }, {
       replace: true, state: withAssistantRouteSelection(location.state, nextSelection),
     });
-  }, [bots.data, conversations.data, linkedBotID, linkedConversationIDFromSearch, linkedRequestID, location.hash, location.pathname, location.search, location.state, navigate, taskDeepLink, userID]);
+  }, [bots.data, botsAccessDenied, conversations.data, conversationsAccessDenied, notify, linkedBotID, linkedConversationIDFromSearch, linkedRequestID, location.hash, location.pathname, location.search, location.state, navigate, taskDeepLink, userID]);
 
   useEffect(() => { if (userID && bot) saveSelectedID(selectedStorageKey(userID), bot.id); }, [bot, userID]);
   useEffect(() => {
@@ -582,6 +616,7 @@ export function BotAssistant() {
   const outbox = useQuery({
     queryKey: outboxQueryKey(scope), queryFn: () => openMausBotMessageOutbox.read(scope),
     enabled: Boolean(scope), retry: false,
+    refetchInterval: query => query.state.status === 'success' ? nextOutboxRecovery(query.state.data) : false,
   });
   const outboxActionIssueMessage = outboxActionIssue?.scope === scope ? outboxActionIssue.message : '';
   const outboxUnavailable = !outbox.isSuccess || outbox.isError || Boolean(outboxActionIssueMessage);
@@ -602,42 +637,57 @@ export function BotAssistant() {
     }
     return map;
   }, [messages.data]);
+  const submittedText = useMemo(() => {
+    const texts = new Map<string, string | null>();
+    for (const message of loadedMessages) {
+      if (message.role !== 'user' || !message.client_message_id) continue;
+      texts.set(message.client_message_id, message.text_truncated ? null : messageText(message));
+    }
+    return texts;
+  }, [loadedMessages]);
   const visibleMessages = useMemo<DisplayMessage[]>(() => {
-    const seenClientIDs = new Set(loadedMessages.map((item) => item.client_message_id).filter((value): value is string => typeof value === 'string'));
-    const localIDs = new Set(seenClientIDs);
+    const localIDs = new Set<string>();
     const local = currentBotOutbox.filter((item) => {
-      if (localIDs.has(item.clientMessageID)) return false;
+      if (localIDs.has(item.clientMessageID) || submittedText.get(item.clientMessageID) === item.text) return false;
       localIDs.add(item.clientMessageID);
       return true;
-    }).map((item) => ({
-      id: item.clientMessageID,
-      at: item.createdAt,
-      role: 'user',
-      kind: 'text',
-      text: item.text,
-      client_message_id: item.clientMessageID,
-      delivery_state: deliveries.get(item.clientMessageID)?.state ?? item.state,
-      outbox: item,
-    }));
+    }).map((item): DisplayMessage => {
+      const original = submittedText.get(item.clientMessageID);
+      const state = original === null ? 'unknown' : original !== undefined ? 'rejected'
+        : item.state === 'rejected' ? item.state : deliveries.get(item.clientMessageID)?.state ?? item.state;
+      const error = original === null ? '原消息正文不完整，无法核对本地内容。请先检查原会话。'
+        : original !== undefined ? '消息编号相同但内容不同。已保留本地内容，请核对原消息后再决定是否另发。'
+          : state === item.state ? item.error : undefined;
+      return {
+        id: item.clientMessageID, at: item.createdAt, role: 'user', kind: 'text', text: item.text,
+        client_message_id: original === undefined ? item.clientMessageID : undefined,
+        delivery_state: state, outbox: { ...item, state, error },
+      };
+    });
     // Bot activity is task state, not conversation content; the task list owns it.
     const upstream: DisplayMessage[] = loadedMessages.filter((item) => {
       const requestID = (item as DisplayMessage).card?.requestId;
       const isRequestCard = typeof requestID === 'string' && requestID.trim().length > 0;
-      return item.kind !== 'activity' && !isRequestCard;
+      return !executionRecordKinds.has(item.kind) && !isRequestCard;
     }).map((item) => ({ ...item }));
     return [...upstream, ...local].sort((left, right) => safeMessageTimestamp(left) - safeMessageTimestamp(right));
-  }, [currentBotOutbox, deliveries, loadedMessages]);
+  }, [currentBotOutbox, deliveries, loadedMessages, submittedText]);
   const messagePageCount = messages.data?.pages.length ?? 0;
   const lastVisibleMessageID = visibleMessages[visibleMessages.length - 1]?.id ?? '';
 
   useEffect(() => {
     if (!scope || !botID || !conversationID || !loadedMessages.length || !outbox.data?.length) return;
-    const deliveredIDs = new Set(loadedMessages.map((item) => item.client_message_id).filter((value): value is string => typeof value === 'string'));
-    if (!outbox.data.some((item) => item.botID === botID && item.conversationID === conversationID && deliveredIDs.has(item.clientMessageID))) return;
-    void openMausBotMessageOutbox.update(scope, (items) => items.filter((item) =>
-      item.botID !== botID || item.conversationID !== conversationID || !deliveredIDs.has(item.clientMessageID)))
-      .then(() => client.invalidateQueries({ queryKey: outboxQueryKey(scope) }));
-  }, [botID, client, conversationID, loadedMessages, outbox.data, scope]);
+    // A matching ID alone does not prove delivery of this exact draft.
+    const delivered = (item: OpenMausBotOutboxEntry) => item.botID === botID &&
+      item.conversationID === conversationID && submittedText.get(item.clientMessageID) === item.text;
+    if (!outbox.data.some(delivered)) return;
+    void openMausBotMessageOutbox.update(scope, (items) => items.filter((item) => !delivered(item)))
+      .then(() => client.invalidateQueries({ queryKey: outboxQueryKey(scope) }))
+      .catch(() => {
+        if (activeAccount.current?.scope === scope) setOutboxActionIssue({ scope,
+          message: '已收到消息，本地队列暂时无法清理。请重新读取，避免重复发送。' });
+      });
+  }, [botID, client, conversationID, loadedMessages, outbox.data, scope, submittedText]);
 
   useEffect(() => {
     if (directory || !botID || !conversationID || messagesDenied) return undefined;
@@ -751,6 +801,10 @@ export function BotAssistant() {
   });
   const createBotOutcomeUnknown = createBotMutation.isError && !isDefiniteRefusal(createBotMutation.error);
 
+  const needsCreationModel = !createBotOutcomeUnknown && (
+    (availableModels.isSuccess && selectableModels.length === 0) ||
+    (createBotMutation.error instanceof ApiError && createBotMutation.error.details?.reason === 'bot_text_model_required'));
+  const checkingCreationModel = !createBotOutcomeUnknown && !availableModels.isSuccess;
   const updateBotMutation = useMutation({
     mutationFn: updateOpenMausBot,
     onSuccess: async (updated) => {
@@ -773,18 +827,17 @@ export function BotAssistant() {
   });
   const modelWritable = capabilities.isSuccess && capabilities.data?.supported_features?.includes('openmausbot_model_write') === true;
   const updateBotModelMutation = useMutation({
-    mutationFn: updateOpenMausBotModel,
-    onSuccess: async (_updated, variables) => {
-      await client.invalidateQueries({ queryKey: ['openmausbot-settings-summary', userID, variables.id] });
-    },
-    onError: async (error, variables) => {
-      if (!botSettingsOpen) notify(safeActionFailureMessage(error, '保存 Bot 模型'), 'error');
+    mutationFn: ({ id, modelID }: { id: string; modelID: string; surface: 'composer' | 'settings' }) =>
+      updateOpenMausBotModel({ id, modelID }),
+    onSettled: async (_result, _error, variables) => {
       await client.invalidateQueries({ queryKey: ['openmausbot-settings-summary', userID, variables.id] });
     },
   });
+  const modelError = updateBotModelMutation.isError && updateBotModelMutation.variables.id === botID
+    ? safeActionFailureMessage(updateBotModelMutation.error, '保存 Bot 模型') : '';
   const composerModelPendingForBot = updateBotModelMutation.isPending && updateBotModelMutation.variables?.id === botID;
   const composerModelSelectionDisabled = !modelWritable || !botID || !botSettingsSummary.isSuccess || !availableModels.isSuccess ||
-    selectableModels.length === 0 || composerModelPendingForBot;
+    selectableModels.length === 0 || updateBotModelMutation.isPending;
   const composerDisplayedModelID = composerModelPendingForBot
     ? updateBotModelMutation.variables?.modelID ?? composerModelID
     : composerModelID;
@@ -795,15 +848,18 @@ export function BotAssistant() {
 
   const createConversationMutation = useMutation({
     mutationFn: createOpenMausBotConversation,
-    onSuccess: async (created) => {
-      await client.invalidateQueries({ queryKey: conversationQueryKey(userID, botID) });
+    onSuccess: async (created, input) => {
+      conversationCreateKeys.current.delete(JSON.stringify([scope, input.botID]));
+      await client.invalidateQueries({ queryKey: conversationQueryKey(userID, input.botID) });
+      if (created.bot_id !== input.botID || currentBotRef.current !== input.botID) return;
+      layout.showArchive(false);
+      setConversationSearch('');
       setConversationID(created.id);
       setConversationTitle('新会话');
-      conversationCreateKeyRef.current = '';
     },
-    onError: async (error) => {
-      notify(safeActionFailureMessage(error, '新建会话'), 'error');
-      await client.invalidateQueries({ queryKey: conversationQueryKey(userID, botID) });
+    onError: async (error, input) => {
+      if (currentBotRef.current === input.botID) notify(safeActionFailureMessage(error, '新建会话'), 'error');
+      await client.invalidateQueries({ queryKey: conversationQueryKey(userID, input.botID) });
     },
   });
 
@@ -824,6 +880,9 @@ export function BotAssistant() {
     if (client.getQueryState(outboxQueryKey(scope))?.status !== 'success' || outboxActionIssue?.scope === scope) return;
     const entryConversationKey = JSON.stringify([userID, entry.botID, entry.conversationID]);
     const entryIsVisible = () => activeConversationKeyRef.current === entryConversationKey;
+    const attemptID = newIdempotencyKey();
+    const ownsAttempt = (item: OpenMausBotOutboxEntry) =>
+      sameOutboxMessage(item, entry) && item.state === 'sending' && item.attemptID === attemptID;
     let eligible = false;
     try {
       await openMausBotMessageOutbox.update(scope, (items) => {
@@ -831,7 +890,7 @@ export function BotAssistant() {
         const saved = matches.length === 1 ? matches[0] : undefined;
         if (!saved || !['pending', 'unknown', 'queue_full'].includes(saved.state) || saved.idempotencyKey !== entry.idempotencyKey || saved.text !== entry.text) return items;
         eligible = true;
-        return items.map((item) => item === saved ? { ...item, state: 'sending', sendingAt: Date.now(), error: undefined } : item);
+        return items.map((item) => item === saved ? { ...item, state: 'sending', attemptID, sendingAt: Date.now(), error: undefined } : item);
       });
     } catch {
       if (activeAccount.current === account) setOutboxActionIssue({ scope,
@@ -845,37 +904,43 @@ export function BotAssistant() {
     }
     if (activeAccount.current !== account) return;
     try {
-      const receipt = await sendOpenMausBotMessage({ ...entry, idempotencyKey: entry.idempotencyKey });
-      const receiptState = receipt.state;
+      let state: OpenMausBotOutboxEntry['state'] = 'unknown';
+      let errorMessage: string | undefined;
+      try {
+        const receipt = await sendOpenMausBotMessage(entry);
+        if (receipt?.client_message_id === entry.clientMessageID &&
+          ['accepted', 'queued', 'unknown'].includes(receipt.state) && typeof receipt.queued === 'boolean' &&
+          (receipt.state === 'queued') === receipt.queued) {
+          state = receipt.state;
+        }
+        if (state === 'unknown') errorMessage = safeMessageFailureMessage(null, false);
+      } catch (error) {
+        const queueFull = isOpenMausBotQueueFullError(error);
+        const refused = isDefiniteRefusal(error) && !queueFull;
+        state = queueFull ? 'queue_full' : refused ? 'rejected' : 'unknown';
+        errorMessage = queueFull
+          ? '对话队列已满，服务端未受理此消息。队列空出后可手动重试，原消息编号和内容会保留。'
+          : safeMessageFailureMessage(error, refused);
+      }
+      // Another window can reconcile the transcript or reclaim a stale send.
+      // The stable server key is shared, the local attempt identity is not.
+      let applied = false;
       await openMausBotMessageOutbox.update(scope, (items) => items.map((item) => {
-        if (!sameOutboxMessage(item, entry)) return item;
-        const updated = { ...item, state: receiptState,
-          error: receiptState === 'unknown'
-            ? '消息结果尚未确认。请核对当前会话；如仍需尝试，使用“用原消息重试”，系统会沿用原消息编号。'
-            : undefined };
+        if (!ownsAttempt(item)) return item;
+        applied = true;
+        const updated = { ...item, state, error: errorMessage };
         delete updated.sendingAt;
+        delete updated.attemptID;
         return updated;
       }));
-      if (receiptState === 'unknown' && activeAccount.current === account && !entryIsVisible()) {
-        notify('消息结果尚未确认。打开原会话可核对，并用原消息编号重试。', 'info');
+      if (applied && errorMessage && activeAccount.current === account && !entryIsVisible()) {
+        if (state === 'queue_full') notify('对话队列已满，消息未受理。打开原会话可用原消息手动重试。', 'info');
+        else if (state === 'rejected') notify('消息未受理。打开原会话查看原因；重新发送需作为新消息提交。', 'error');
+        else notify('消息结果尚未确认。打开原会话可核对，并用原消息编号重试。', 'info');
       }
-    } catch (error) {
-      const queueFull = isOpenMausBotQueueFullError(error);
-      const refused = isDefiniteRefusal(error) && !queueFull;
-      const errorMessage = queueFull
-        ? '对话队列已满，服务端未受理此消息。队列空出后可手动重试，原消息编号和内容会保留。'
-        : safeMessageFailureMessage(error, refused);
-      await openMausBotMessageOutbox.update(scope, (items) => items.map((item) => {
-        if (!sameOutboxMessage(item, entry)) return item;
-        const updated = { ...item, state: queueFull ? 'queue_full' as const : refused ? 'rejected' as const : 'unknown' as const, error: errorMessage };
-        delete updated.sendingAt;
-        return updated;
-      }));
-      if (activeAccount.current === account && !entryIsVisible()) {
-        if (queueFull) notify('对话队列已满，消息未受理。打开原会话可用原消息手动重试。', 'info');
-        else if (refused) notify('消息未受理。打开原会话查看原因；重新发送需作为新消息提交。', 'error');
-        else notify('消息结果尚未确认。打开原会话核对后，可用原消息编号重试。', 'info');
-      }
+    } catch {
+      if (activeAccount.current === account) setOutboxActionIssue({ scope,
+        message: '消息已发出，本地回执保存失败。请重新读取并核对会话，避免重复发送。' });
     } finally {
       await client.invalidateQueries({ queryKey: outboxQueryKey(scope) });
       await client.invalidateQueries({ queryKey: messageQueryKey(userID, entry.botID, entry.conversationID) });
@@ -887,7 +952,7 @@ export function BotAssistant() {
     const text = content.trim();
     const account = activeAccount.current;
     const draft = drafts[draftKey];
-    if (!text || !draftKey || !scope || !botID || !conversationID || !account || account.scope !== scope || outboxUnavailable || !draft || submittingDrafts.current.has(draft)) return;
+    if (composerModelPendingForBot || !text || !draftKey || !scope || !botID || !conversationID || !account || account.scope !== scope || outboxUnavailable || !draft || submittingDrafts.current.has(draft)) return;
     submittingDrafts.current.add(draft);
     setPendingDrafts((current) => new Set(current).add(draft));
     const entry: OpenMausBotOutboxEntry = {
@@ -937,14 +1002,15 @@ export function BotAssistant() {
     setSettingsModelID('');
     setSettingsModelTouched(false);
     setSettingsModelError('');
+    if (updateBotModelMutation.isError) updateBotModelMutation.reset();
     setBotSettingsOpen(true);
   };
   const createBotKey = useRef(newIdempotencyKey());
-  const conversationCreateKeyRef = useRef('');
+  const conversationCreateKeys = useRef(new Map<string, string>());
   const submitCreateBot = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = createBotName.trim();
-    if (!name) return;
+    if (!name || needsCreationModel || checkingCreationModel || createBotMutation.isPending) return;
     createBotMutation.mutate({ name, description: createBotDescription.trim(), idempotencyKey: createBotKey.current });
   };
   const beginBotCreate = () => {
@@ -984,21 +1050,32 @@ export function BotAssistant() {
       }
       setSettingsModelError('');
       try {
-        await updateBotModelMutation.mutateAsync({ id: bot.id, modelID: settingsModelID });
+        await updateBotModelMutation.mutateAsync({ id: bot.id, modelID: settingsModelID, surface: 'settings' });
       } catch {
         return;
       }
     }
     updateBotMutation.mutate({ id: bot.id, name: settingsName.trim(), description: settingsDescription.trim() });
   };
+  const currentBotRef = useRef(botID);
+  useLayoutEffect(() => { currentBotRef.current = botID; }, [botID]);
   const createConversation = () => {
-    if (!botID) return;
-    if (!conversationCreateKeyRef.current) {
-      conversationCreateKeyRef.current = newIdempotencyKey();
-    }
-    createConversationMutation.mutate({ botID, title: conversationTitle.trim() || '新会话', idempotencyKey: conversationCreateKeyRef.current });
+    if (!botID || createConversationMutation.isPending) return;
+    const key = JSON.stringify([scope, botID]);
+    const idempotencyKey = conversationCreateKeys.current.get(key) ?? newIdempotencyKey();
+    conversationCreateKeys.current.set(key, idempotencyKey);
+    createConversationMutation.mutate({ botID, title: conversationTitle.trim() || '新会话', idempotencyKey });
   };
 
+  const matchedMessages = needle ? visibleMessages.filter(item => messageText(item).toLocaleLowerCase().includes(needle)) : visibleMessages;
+  const markConversation = (choice: 'pinned' | 'archived') => {
+    closeMenu();
+    if (!layout.toggle(conversationID, choice)) {
+      notify('本机无法保存对话列表设置。请检查存储空间。', 'error');
+      return;
+    }
+    if (choice === 'archived') layout.showArchive(mark !== 'archived');
+  };
   const firstPage = messagesDenied ? undefined : messages.data?.pages[0];
   const activeClientMessageID = firstPage?.active_client_message_id ?? null;
   const activeMessageVisible = activeClientMessageID !== null && visibleMessages.some((message) => message.role === 'user' && message.client_message_id === activeClientMessageID);
@@ -1068,17 +1145,20 @@ export function BotAssistant() {
           </button>)}
         </div>}
       </div>}
-      {bot && <div className="omb-conversation-heading"><h2>最近对话</h2><span>{visibleConversations.length}</span></div>}
+      {bot && <div className="omb-conversation-heading"><h2>{layout.archived ? '已归档' : '最近对话'}</h2><span>{visibleConversations.length}</span></div>}
       {!bots.isError && conversations.isError && <div className="omb-sidebar-state is-error" role="alert">{conversationError}</div>}
       {conversations.isPending && botID && <p className="muted omb-sidebar-state" role="status">正在读取会话…</p>}
       <div className="omb-conversation-list" aria-label="会话列表">
         {visibleConversations.map((item) => <button key={item.id} type="button" className={`omb-conversation-item${conversationID === item.id ? ' is-selected' : ''}`}
           aria-current={conversationID === item.id ? 'page' : undefined} onClick={() => { setConversationID(item.id); setSidebarOpen(false); }}>
-          <span className="omb-conversation-item-icon"><MordeIcon name="chat" /></span><span className="omb-conversation-item-text"><strong>{item.title || '新会话'}</strong><small>{new Date(item.updated_at).toLocaleDateString()}</small></span>
+          <span className="omb-conversation-item-icon"><MordeIcon name="chat" /></span><span className="omb-conversation-item-text"><strong>{layout.marks.get(item.id) === 'pinned' && '置顶 · '}{item.title || '新会话'}</strong><small>{new Date(item.updated_at).toLocaleDateString()}</small></span>
         </button>)}
+        {bot && layout.archived && !conversationSearch && !visibleConversations.length && <p className="omb-empty-sessions">本机暂无归档。</p>}
         {bot && conversations.isSuccess && !visibleConversations.length && conversationSearch.trim() && <p className="omb-empty-sessions">没有匹配的对话。</p>}
       </div>
       {bot && conversationID && <footer className="omb-sidebar-footer">
+        <button type="button" className="omb-archive-toggle" title="仅影响本机列表" aria-pressed={layout.archived}
+          onClick={() => { layout.showArchive(!layout.archived); setConversationSearch(''); }}>{layout.archived ? '最近对话' : '已归档'}</button>
         <button className="button button-secondary button-small" type="button" disabled={createConversationMutation.isPending || bot.state !== 'active'} onClick={createConversation}><MordeIcon name="plus" />新建会话</button>
       </footer>}
     </aside>
@@ -1105,12 +1185,30 @@ export function BotAssistant() {
               if (!taskPanelOpen && window.innerWidth <= 980) setSidebarOpen(false);
               setTaskPanelOpen((open) => !open);
             }}><MordeIcon name="tasks" /></button>
-          {selectedConversation && !messagesDenied && rename?.key !== activeConversationKey && <button className="button button-secondary button-small" type="button" aria-label="重命名会话"
-            onClick={() => setRename({ key: activeConversationKey, title: selectedConversation.title })}>重命名</button>}
+          {selectedConversation && !messagesDenied && rename?.key !== activeConversationKey &&
+            <details key={activeConversationKey} className="omb-actions-menu" ref={menu}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+              onKeyDown={(event) => { if (event.key === 'Escape' && event.currentTarget.open) { event.preventDefault(); closeMenu(); } }}>
+              <summary className="icon-button" aria-label="更多对话操作" title="更多对话操作">•••</summary>
+              <div role="group" aria-label="对话操作">
+                <button type="button" onClick={() => { closeMenu(); setMessageSearch({ key: activeConversationKey, text: '' }); }}>搜索对话内容</button>
+                <button type="button" onClick={() => { closeMenu(); setRename({ key: activeConversationKey, title: selectedConversation.title }); }}>重命名会话</button>
+                {mark !== 'archived' && <button type="button" onClick={() => markConversation('pinned')}>{mark === 'pinned' ? '取消置顶' : '置顶对话'}</button>}
+                <button type="button" onClick={() => markConversation('archived')}>{mark === 'archived' ? '取消归档' : '归档对话'}</button>
+                <small>置顶与归档仅影响本机列表</small>
+              </div>
+            </details>}
           {activeClientMessageID && !activeMessageVisible && botID && conversationID && <StopOpenMausBotMessage userID={userID} botID={botID}
             conversationID={conversationID} clientMessageID={activeClientMessageID} />}
         </div>
       </header>
+      {searchOpen && !messagesDenied && <div className="omb-text-search" role="search">
+        <input autoFocus aria-label="搜索对话内容" placeholder="搜索已加载的消息" value={messageSearch.text}
+          onChange={(event) => setMessageSearch({ key: activeConversationKey, text: event.currentTarget.value })}
+          onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setMessageSearch({ key: '', text: '' }); } }} />
+        <small role="status">{matchedMessages.length} 条</small>
+        <button type="button" className="icon-button" aria-label="关闭消息搜索" onClick={() => setMessageSearch({ key: '', text: '' })}><MordeIcon name="cross" /></button>
+      </div>}
       <div ref={messageView} className="omb-message-list" role="log" aria-live="polite" aria-relevant="additions text" onScroll={handleMessageScroll}>
         {!botID && bots.isSuccess && <div className="omb-welcome"><span className="omb-welcome-mark" aria-hidden="true">M</span><h2>创建你的第一个 Bot</h2><p>Bot 由 OpenMausBot 后端执行，Morde 管理账号、会话和消息记录。</p><button className="button button-primary" type="button" onClick={beginBotCreate}>创建 Bot</button></div>}
         {botID && !conversationID && conversations.isSuccess && <div className="omb-welcome"><span className="omb-welcome-mark" aria-hidden="true">M</span><h2>还没有会话。</h2><p>每个 Bot 可以有多个独立会话。</p><button className="button button-primary" type="button" disabled={createConversationMutation.isPending || bot?.state !== 'active'} onClick={createConversation}>新建会话</button></div>}
@@ -1123,13 +1221,14 @@ export function BotAssistant() {
         {messages.data && messages.hasNextPage && <div className="omb-load-older"><button type="button" className="button button-secondary button-small" disabled={messages.isFetchingNextPage}
           onClick={loadOlderMessages}>
           {messages.isFetchingNextPage ? '正在读取…' : '查看更早的消息'}</button>{olderPageError && <p role="alert">{olderPageError}</p>}</div>}
-        {visibleMessages.map((message) => {
+        {needle && !matchedMessages.length && <p className="omb-message-state">已加载的消息中没有匹配内容。</p>}
+        {matchedMessages.map((message) => {
           const text = messageText(message);
           const messageTimestamp = safeMessageTimestamp(message);
           const isUser = message.role === 'user';
           const state = typeof message.delivery_state === 'string' ? message.delivery_state as OpenMausBotDeliveryState | OpenMausBotOutboxEntry['state'] : undefined;
           const localEntry = 'outbox' in message ? message.outbox : undefined;
-          return <article className={`chat-message-row ${isUser ? 'chat-message-row-user' : 'chat-message-row-assistant'} omb-message-row`} key={message.client_message_id ?? message.id}>
+          return <article className={`chat-message-row ${isUser ? 'chat-message-row-user' : 'chat-message-row-assistant'} omb-message-row`} key={localEntry ? `local:${message.id}` : `remote:${message.id}`}>
             {!isUser && <span className="assistant-logo assistant-logo-message" aria-hidden="true" />}
             <div className={`chat-message chat-message-${isUser ? 'user' : 'assistant'} omb-message-bubble`}>
               <div className="chat-message-body"><div className="chat-message-meta"><strong className="chat-message-author">{isUser ? '我' : bot?.name ?? 'Bot'}</strong>
@@ -1137,7 +1236,7 @@ export function BotAssistant() {
                 {message.text_truncated ? <p className="muted" role="status">正文超过当前显示上限，已省略。</p>
                   : text ? <ChatMarkdown content={text} /> : <p className="muted">这条消息暂时没有可显示的文字内容。</p>}
                 {localEntry?.error && <p className="omb-message-error" role="alert">{localEntry.error}</p>}
-                {localEntry && ['unknown', 'pending', 'queue_full'].includes(localEntry.state) && <button className="button button-secondary button-small omb-message-retry" type="button" disabled={outboxUnavailable} onClick={() => void retryMessage(localEntry)}>用原消息重试</button>}
+                {localEntry && message.client_message_id && ['unknown', 'pending', 'queue_full'].includes(localEntry.state) && <button className="button button-secondary button-small omb-message-retry" type="button" disabled={outboxUnavailable} onClick={() => void retryMessage(localEntry)}>用原消息重试</button>}
                 {isUser && message.client_message_id === activeClientMessageID && typeof message.client_message_id === 'string' && botID && conversationID && state &&
                   ['sending', 'accepted', 'queued', 'unknown'].includes(state) && <StopOpenMausBotMessage userID={userID} botID={botID}
                     conversationID={conversationID} clientMessageID={message.client_message_id} />}
@@ -1147,7 +1246,7 @@ export function BotAssistant() {
             {isUser && <span className="omb-user-mark" aria-hidden="true">{user?.name.slice(0, 1) || '我'}</span>}
           </article>;
         })}
-        {messages.data && outbox.isSuccess && !visibleMessages.length && conversationID && <div className="omb-empty-thread"><h2>向 {bot?.name ?? 'Bot'} 说点什么</h2><p>你的消息和 Bot 回复会保存在这个会话中。</p></div>}
+        {!needle && messages.data && outbox.isSuccess && !visibleMessages.length && conversationID && <div className="omb-empty-thread"><h2>向 {bot?.name ?? 'Bot'} 说点什么</h2><p>你的消息和 Bot 回复会保存在这个会话中。</p></div>}
         </>}
       </div>
       {conversationID && !messagesDenied && <section className="assistant-composer omb-composer" aria-label="发送对话消息">
@@ -1160,6 +1259,10 @@ export function BotAssistant() {
             <button className="button button-secondary button-small" type="button" disabled={outbox.isFetching} onClick={() => void refreshOutbox()}>
               {outbox.isFetching ? '正在读取…' : '重新读取'}
             </button>
+          </div>}
+          {modelError && updateBotModelMutation.variables?.surface === 'composer' && <div className="omb-outbox-error" role="alert">
+            <p>{modelError}</p>
+            <button type="button" className="omb-inline-action" onClick={() => updateBotModelMutation.reset()}>知道了</button>
           </div>}
           <label className="sr-only" htmlFor="openmausbot-message">消息内容</label>
           <textarea ref={textarea} id="openmausbot-message" value={content} disabled={!draftKey} onChange={(event) => {
@@ -1186,7 +1289,7 @@ export function BotAssistant() {
                   onChange={(event) => {
                     const modelID = event.currentTarget.value;
                     if (modelWritable && modelID && modelID !== composerModelID && selectableModels.some((model) => model.id === modelID)) {
-                      updateBotModelMutation.mutate({ id: botID, modelID });
+                      updateBotModelMutation.mutate({ id: botID, modelID, surface: 'composer' });
                     }
                   }}>
                   {!botSettingsSummary.isSuccess && <option value="">{botSettingsSummary.isError ? 'Bot 模型状态未知' : '读取 Bot 模型…'}</option>}
@@ -1201,7 +1304,7 @@ export function BotAssistant() {
               {composerModelStatus && <span className="omb-model-status" role="status">{composerModelStatus}</span>}
             </div>
             <span className="omb-composer-shortcut">Enter 发送 · Shift + Enter 换行</span>
-            <button className="button button-primary assistant-send" type="submit" disabled={!draftKey || outboxUnavailable || !content.trim() || Boolean(currentDraft && pendingDrafts.has(currentDraft))}>
+            <button className="button button-primary assistant-send" type="submit" disabled={composerModelPendingForBot || !draftKey || outboxUnavailable || !content.trim() || Boolean(currentDraft && pendingDrafts.has(currentDraft))}>
               发送 <MordeIcon name="spark" />
             </button>
           </div>
@@ -1224,38 +1327,46 @@ export function BotAssistant() {
 
     </div>}
 
-    {activeFocusedRequest && <div className="omb-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeFocusedRequest(); }}>
-      <section className="omb-dialog omb-dialog-request" role="dialog" aria-modal="true" aria-label="待处理事项">
-        <div className="omb-dialog-request-heading"><h2>待处理事项</h2><button type="button" className="icon-button" aria-label="返回对话" onClick={closeFocusedRequest}><MordeIcon name="cross" /></button></div>
+    {activeFocusedRequest && <Modal title="待处理事项" onClose={closeFocusedRequest}>
+      <section className="omb-dialog omb-dialog-request">
         <OpenMausBotRequestCard key={JSON.stringify([userID, botID, conversationID, activeFocusedRequest.requestID])} userID={userID} botID={botID} conversationID={conversationID} requestID={activeFocusedRequest.requestID} />
         <div className="omb-dialog-actions"><button type="button" className="button button-secondary" onClick={closeFocusedRequest}>返回对话</button></div>
       </section>
-    </div>}
+    </Modal>}
 
-    {createBotDialogOpen && <div className="omb-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateBotDialogOpen(false); }}>
-      <form className="omb-dialog" role="dialog" aria-modal="true" aria-labelledby="omb-create-bot-title" onSubmit={submitCreateBot}>
-        <h2 id="omb-create-bot-title">创建 Bot</h2><p>Bot 将运行在此账号专属的 OpenMausBot 实例中。</p>
-        <label>名称<input autoFocus maxLength={80} value={createBotName} disabled={createBotMutation.isPending || createBotOutcomeUnknown}
+    {createBotDialogOpen && <Modal title="创建 Bot" focusFirstField closeDisabled={createBotMutation.isPending} onClose={() => setCreateBotDialogOpen(false)}>
+      <form className="omb-dialog" onSubmit={submitCreateBot}>
+        {!createBotOutcomeUnknown && availableModels.isPending && <p role="status">正在检查可用模型…</p>}
+        {(needsCreationModel || (!createBotOutcomeUnknown && availableModels.isError)) && <div className="omb-dialog-error" role="alert">
+          {availableModels.isError ? '暂时无法读取模型列表。已保留填写内容。' : <>
+            创建 Bot 前，请先<Link to="/connections">配置并验证文本模型</Link>。
+          </>}
+          <button type="button" className="omb-inline-action" disabled={availableModels.isFetching} onClick={() => {
+            if (createBotMutation.isError) createBotMutation.reset();
+            void availableModels.refetch();
+          }}>{availableModels.isFetching ? '正在检查…' : '重新检查'}</button>
+        </div>}
+        <label>名称<input maxLength={80} value={createBotName} disabled={createBotMutation.isPending || createBotOutcomeUnknown}
           onChange={(event) => updateCreateBotField('name', event.currentTarget.value)} required /></label>
         <label>简介<textarea maxLength={1000} rows={3} value={createBotDescription} disabled={createBotMutation.isPending || createBotOutcomeUnknown}
           onChange={(event) => updateCreateBotField('description', event.currentTarget.value)} /></label>
-        <div className="omb-dialog-actions"><button className="button button-secondary" type="button" onClick={() => setCreateBotDialogOpen(false)}>取消</button>
-          <button className="button button-primary" type="submit" disabled={createBotMutation.isPending || !createBotName.trim()}>{createBotMutation.isPending ? '正在创建…' : '创建'}</button></div>
-        {createBotMutation.isError && <p className="omb-dialog-error" role="alert">{createBotOutcomeUnknown
+        <div className="omb-dialog-actions"><button className="button button-secondary" type="button" disabled={createBotMutation.isPending} onClick={() => setCreateBotDialogOpen(false)}>取消</button>
+          <button className="button button-primary" type="submit" disabled={createBotMutation.isPending || needsCreationModel || checkingCreationModel || !createBotName.trim()}>{createBotMutation.isPending ? '正在创建…' : '创建'}</button></div>
+        {createBotMutation.isError && !needsCreationModel && !checkingCreationModel && <p className="omb-dialog-error" role="alert">{createBotOutcomeUnknown
           ? '创建结果尚未确认。可再次点击“创建”以原请求编号重试；若暂不重试，请关闭窗口并核对 Bot 列表。'
           : safeActionFailureMessage(createBotMutation.error, '创建 Bot')}</p>}
       </form>
-    </div>}
+    </Modal>}
 
-    {botSettingsOpen && bot && <div className="omb-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setBotSettingsOpen(false); }}>
-      <form className="omb-dialog omb-dialog-settings" role="dialog" aria-modal="true" aria-labelledby="omb-bot-settings-title" onSubmit={submitBotSettings}>
-        <h2 id="omb-bot-settings-title">Bot 设置</h2><p>修改 Morde 中显示的名称和简介。</p>
+    {botSettingsOpen && bot && <Modal title="Bot 设置" focusFirstField closeDisabled={updateBotMutation.isPending || updateBotModelMutation.isPending} onClose={() => setBotSettingsOpen(false)}>
+      <form className="omb-dialog omb-dialog-settings" onSubmit={submitBotSettings}>
+        <p>修改 Morde 中显示的名称和简介。</p>
         <OpenMausBotSettingsSummary userID={userID} botID={bot.id} retrying={botSettingsSummary.isFetching}
           onRetry={() => { void botSettingsSummary.refetch(); }} />
-        <label>名称<input autoFocus maxLength={80} value={settingsName} onChange={(event) => setSettingsName(event.currentTarget.value)} required /></label>
+        <label>名称<input maxLength={80} value={settingsName} onChange={(event) => setSettingsName(event.currentTarget.value)} required /></label>
         <label>简介<textarea maxLength={1000} rows={3} value={settingsDescription} onChange={(event) => setSettingsDescription(event.currentTarget.value)} /></label>
         {botSettingsSummary.isSuccess && <label>模型
-          <select aria-label="Bot 模型" disabled={!modelWritable || updateBotModelMutation.isPending} value={settingsModelValue} onChange={(event) => { setSettingsModelID(event.currentTarget.value); setSettingsModelTouched(true); setSettingsModelError(''); }}>
+          <select aria-label="Bot 模型" disabled={!modelWritable || updateBotModelMutation.isPending} value={settingsModelValue} onChange={(event) => { updateBotModelMutation.reset(); setSettingsModelID(event.currentTarget.value); setSettingsModelTouched(true); setSettingsModelError(''); }}>
             <option value="" disabled>{botSettingsSummary.data.model_id ? '选择新模型…' : '请选择模型…'}</option>
             {botSettingsSummary.data.model_id && !selectableModels.some((model) => model.id === botSettingsSummary.data.model_id) &&
               <option value={botSettingsSummary.data.model_id} disabled>{botSettingsSummary.data.model_id} · 当前模型不可用</option>}
@@ -1269,13 +1380,13 @@ export function BotAssistant() {
           {availableModels.isFetching ? '正在重试…' : '重试读取模型列表'}</button></p>}
         {availableModels.isSuccess && selectableModels.length === 0 && <p className="muted" role="status">当前没有已验证且支持文字的模型连接。请先<Link to="/connections">管理模型连接</Link>。</p>}
         {settingsModelError && <p className="omb-dialog-error" role="alert">{settingsModelError}</p>}
-        {updateBotModelMutation.isError && botSettingsOpen && <p className="omb-dialog-error" role="alert">{safeActionFailureMessage(updateBotModelMutation.error, '保存 Bot 模型')}名称和简介尚未提交。</p>}
-        <OpenMausBotResourcePolicy userID={userID} botID={bot.id} />
-        <div className="omb-dialog-actions"><button className="button button-secondary" type="button" onClick={() => setBotSettingsOpen(false)}>取消</button>
+        {modelError && updateBotModelMutation.variables?.surface === 'settings' && <p className="omb-dialog-error" role="alert">{modelError}名称和简介尚未提交。</p>}
+        <OpenMausBotResourcePolicy key={bot.id} userID={userID} botID={bot.id} />
+        <div className="omb-dialog-actions"><button className="button button-secondary" type="button" disabled={updateBotMutation.isPending || updateBotModelMutation.isPending} onClick={() => setBotSettingsOpen(false)}>取消</button>
           <button className="button button-primary" type="submit" disabled={updateBotMutation.isPending || updateBotModelMutation.isPending || !settingsName.trim()}>
             {updateBotMutation.isPending || updateBotModelMutation.isPending ? '正在保存…' : '保存'}
           </button></div>
       </form>
-    </div>}
+    </Modal>}
   </section>;
 }

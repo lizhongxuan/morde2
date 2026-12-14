@@ -399,9 +399,22 @@ func (m *OpenMausBotManager) StreamOpenMausBotEvents(ctx context.Context, ownerI
 	if _, err := m.HandlerForUser(ownerID); err != nil {
 		return fmt.Errorf("get isolated OpenMausBot runtime: %w", err)
 	}
-	state, err := m.stateForUser(ownerID)
+	state, done, err := m.stateForUser(ownerID)
 	if err != nil {
 		return err
+	}
+	key := openMausBotUserKey(ownerID)
+	ctx, cancel := m.watchInstance(ctx, key, state, done)
+	defer cancel()
+	deliver := emit
+	emit = func(event app.OpenMausBotRuntimeEvent) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := m.verifyInstance(key, state); err != nil {
+			return err
+		}
+		return deliver(event)
 	}
 	query := url.Values{}
 	query.Set("frames", "thread")
@@ -459,24 +472,31 @@ func (m *OpenMausBotManager) requireOpenMausBotThread(ctx context.Context, owner
 	return domain.NewError(domain.CodeNotFound, "conversation not found for this Bot")
 }
 
-func (m *OpenMausBotManager) stateForUser(ownerID string) (openMausBotInstanceState, error) {
+func (m *OpenMausBotManager) stateForUser(ownerID string) (openMausBotInstanceState, <-chan struct{}, error) {
 	if m == nil || !domain.ValidUserID(ownerID) {
-		return openMausBotInstanceState{}, errors.New("OpenMausBot runtime state is unavailable")
+		return openMausBotInstanceState{}, nil, errors.New("OpenMausBot runtime state is unavailable")
 	}
 	key := openMausBotUserKey(ownerID)
 	m.mu.Lock()
 	instance := m.instances[key]
 	m.mu.Unlock()
 	if instance == nil {
-		return openMausBotInstanceState{}, errors.New("OpenMausBot runtime state is unavailable")
+		return openMausBotInstanceState{}, nil, errors.New("OpenMausBot runtime state is unavailable")
 	}
 	instance.mu.Lock()
-	state := instance.state
-	instance.mu.Unlock()
-	if state.Port < 1 || state.Port > 65535 || !validOpenMausBotCapability(state.Capability) {
-		return openMausBotInstanceState{}, errors.New("OpenMausBot runtime state is invalid")
+	defer instance.mu.Unlock()
+	if instance.handler == nil {
+		return openMausBotInstanceState{}, nil, errors.New("OpenMausBot runtime is detached")
 	}
-	return state, nil
+	select {
+	case <-instance.done:
+		return openMausBotInstanceState{}, nil, errors.New("OpenMausBot runtime stopped")
+	default:
+	}
+	if err := m.verifyInstance(key, instance.state); err != nil {
+		return openMausBotInstanceState{}, nil, err
+	}
+	return instance.state, instance.done, nil
 }
 
 func openMausBotMessageStatusError(action string, status int) error {
@@ -592,6 +612,13 @@ func consumeOpenMausBotSSE(ctx context.Context, body io.Reader, botID, threadID,
 		}
 		return emit(app.OpenMausBotRuntimeEvent{Kind: "ready", Cursor: cursor, Resumed: false, Resync: true})
 	}
+	// Consumer errors (including revocation) are terminal. Only malformed
+	// upstream frames should trigger an additional resync callback.
+	var deliveryErr error
+	deliver := func(event app.OpenMausBotRuntimeEvent) error {
+		deliveryErr = emit(event)
+		return deliveryErr
+	}
 	consume := func() error {
 		current := frame
 		frame = openMausBotSSEFrame{}
@@ -635,23 +662,29 @@ func consumeOpenMausBotSSE(ctx context.Context, body io.Reader, botID, threadID,
 				cursor = value.Cursor
 			}
 			resumed := value.Resumed && validCursor
-			return emit(app.OpenMausBotRuntimeEvent{Kind: "ready", Cursor: cursor, Resumed: resumed, Resync: !validCursor || requestedCursor != "" && !resumed})
+			return deliver(app.OpenMausBotRuntimeEvent{Kind: "ready", Cursor: cursor, Resumed: resumed, Resync: !validCursor || requestedCursor != "" && !resumed})
 		}
 		if !ready {
 			return errors.New("OpenMausBot event stream omitted its hello frame")
 		}
 		if value.Kind == "ping" {
-			return emit(app.OpenMausBotRuntimeEvent{Kind: "ping", Cursor: cursor})
+			return deliver(app.OpenMausBotRuntimeEvent{Kind: "ping", Cursor: cursor})
 		}
 		if !openMausBotFrameMatches(value.Kind, value.ThreadID, value.BotID, value.Bot.ID, value.Bot.Tasks, value.RuntimeEvent.ThreadID, botID, threadID) {
 			return nil
 		}
-		return emit(app.OpenMausBotRuntimeEvent{Kind: "changed", Cursor: cursor})
+		return deliver(app.OpenMausBotRuntimeEvent{Kind: "changed", Cursor: cursor})
 	}
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		line := strings.TrimSuffix(scanner.Text(), "\r")
 		if line == "" {
 			if err := consume(); err != nil {
+				if deliveryErr != nil {
+					return deliveryErr
+				}
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -768,16 +801,10 @@ func (m *OpenMausBotManager) doForUserWithCapabilities(ctx context.Context, owne
 	if _, err := m.HandlerForUser(ownerID); err != nil {
 		return nil, 0, fmt.Errorf("get isolated OpenMausBot runtime: %w", err)
 	}
-	key := openMausBotUserKey(ownerID)
-	m.mu.Lock()
-	instance := m.instances[key]
-	m.mu.Unlock()
-	if instance == nil {
-		return nil, 0, errors.New("OpenMausBot runtime state is unavailable")
+	state, _, err := m.stateForUser(ownerID)
+	if err != nil {
+		return nil, 0, err
 	}
-	instance.mu.Lock()
-	state := instance.state
-	instance.mu.Unlock()
 	return m.doOpenMausBotState(ctx, state, method, path, body, modelCapability, resourceCapability)
 }
 
@@ -932,7 +959,7 @@ func validOpenMausBotClientPath(path string) bool {
 		case 1:
 			return len(query) == 0 || (len(query) == 1 && len(query["messages"]) == 1 && query.Get("messages") == "0")
 		case 2:
-			return len(query) == 0 && (parts[1] == "profile" || parts[1] == "messages" || parts[1] == "tasks" || parts[1] == "skills" || parts[1] == "routines")
+			return len(query) == 0 && (parts[1] == "profile" || parts[1] == "model" || parts[1] == "messages" || parts[1] == "tasks" || parts[1] == "skills" || parts[1] == "routines")
 		case 3:
 			if parts[1] == "tasks" {
 				return len(query) == 0 && validOpenMausBotThreadID(parts[2])
@@ -1063,8 +1090,8 @@ func validOpenMausBotClientMethod(method, path string) bool {
 			return method == http.MethodDelete && len(parsed.Query()) == 0
 		case 2:
 			switch parts[1] {
-			case "profile":
-				return method == http.MethodPatch
+			case "profile", "model":
+				return method == http.MethodPatch && parsed.RawQuery == "" && !parsed.ForceQuery
 			case "messages", "tasks":
 				return method == http.MethodPost
 			case "routines":

@@ -118,3 +118,48 @@ func TestOpenMausBotPendingRequestRoutePropagatesRuntimeFailure(t *testing.T) {
 		t.Fatalf("runtime failure was represented as empty success: %+v", body)
 	}
 }
+
+// The native menu-bar client authenticates with a client credential, not the
+// web session used by the Portal. Exercise the real middleware in this test.
+func TestOpenMausBotPendingRequestsDesktopCredential(t *testing.T) {
+	service := &struct {
+		openMausBotBusinessServiceStub
+		openMausBotPendingRequestAPIServiceStub
+	}{}
+	deps := newServices().deps()
+	deps.OpenMausBots = service
+	router, err := New(deps, validOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential, _, err := identity.NewCredential(identity.KindClient, testTokenID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := request(router, http.MethodGet, "/api/bot-requests?limit=20", "", "Bearer "+credential, "")
+	pending := service.openMausBotPendingRequestAPIServiceStub
+	if response.Code != http.StatusOK || pending.calls != 1 || pending.principal.UserID != testUserID || pending.principal.Kind != identity.KindClient {
+		t.Fatalf("desktop pending status=%d calls=%d", response.Code, pending.calls)
+	}
+}
+
+func TestOpenMausBotDesktopCredentialRoutesAreMethodScoped(t *testing.T) {
+	for path, allowed := range map[string]map[string]bool{
+		"/api/bot-requests":                                            {http.MethodGet: true},
+		"/api/bots/:id/settings-summary":                               {http.MethodGet: true},
+		"/api/bots/:id/resource-grants":                                {http.MethodGet: true},
+		"/api/bots/:id/resource-grants/:host_id/:workspace_id":         {http.MethodPut: true, http.MethodDelete: true},
+		"/api/bots/:id/conversations/:conversation_id/delegated-tasks": {http.MethodGet: true},
+		"/api/bots/:id/routines":                                       {http.MethodGet: true, http.MethodPost: true},
+		"/api/bots/:id/routines/:routine_id/runs":                      {http.MethodPost: true},
+		"/api/bots/:id/routines/:routine_id/enabled":                   {http.MethodPatch: true},
+		"/api/bots/:id/model":                                          {http.MethodPatch: true},
+		"/api/bots/:id/unknown":                                        {},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+			if clientCredentialRoute(method, path) != allowed[method] {
+				t.Errorf("desktop route mismatch: %s %s", method, path)
+			}
+		}
+	}
+}

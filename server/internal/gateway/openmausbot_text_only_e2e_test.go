@@ -3,13 +3,13 @@ package gateway
 import "testing"
 
 func TestManagedOpenMausBotTextOnlyModelEndToEnd(t *testing.T) {
-	testManagedOpenMausBotPostgresModelGateway(t, false, false, false, false)
+	testManagedOpenMausBotPostgresModelGateway(t, managedBotScenario{})
 }
 
 func TestManagedOpenMausBotLegacyCatalogEndToEnd(t *testing.T) {
-	testManagedOpenMausBotPostgresModelGateway(t, true, true, false, false)
+	testManagedOpenMausBotPostgresModelGateway(t, managedBotScenario{hasTools: true, legacyCatalog: true})
 }
 
 func TestManagedOpenMausBotToolRevocationDuringTurnEndToEnd(t *testing.T) {
-	testManagedOpenMausBotPostgresModelGateway(t, true, false, true, false)
+	testManagedOpenMausBotPostgresModelGateway(t, managedBotScenario{hasTools: true, revokeDuringTurn: true})
 }

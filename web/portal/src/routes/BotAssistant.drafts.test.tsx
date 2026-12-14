@@ -5,7 +5,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
-import { openMausBotMessageOutbox, openMausBotOutboxScope, recoverStaleOpenMausBotSendingEntries } from '../app/openmausbot-message-outbox';
+import { nextOutboxRecovery, openMausBotMessageOutbox, openMausBotOutboxScope, recoverStaleOpenMausBotSendingEntries } from '../app/openmausbot-message-outbox';
 import { getOpenMausBotSettingsSummary } from '../app/openmausbot-settings-api';
 import { ToastNoticeCenter, ToastProvider } from '../app/toast';
 import { BotAssistant } from './BotAssistant';
@@ -81,16 +81,38 @@ afterEach(() => {
 describe('Bot conversation drafts', () => {
   it('ages an in-flight send from its send start time, not the original draft time', () => {
     const oldDraft = { botID: botA.id, conversationID: chatA.id, clientMessageID: 'synthetic-old-draft',
-      idempotencyKey: 'synthetic-old-key', text: 'old draft', state: 'sending' as const, createdAt: 1, sendingAt: 100_000 };
+      idempotencyKey: 'synthetic-old-key', text: 'old draft', state: 'sending' as const, createdAt: 1, sendingAt: 100_000, attemptID: 'first-try' };
     expect(recoverStaleOpenMausBotSendingEntries([oldDraft], 219_999)[0]?.state).toBe('sending');
     const expired = recoverStaleOpenMausBotSendingEntries([oldDraft], 220_000)[0];
     expect(expired).toBeDefined();
     if (!expired) return;
     expect(expired.state).toBe('unknown');
     expect(expired).not.toHaveProperty('sendingAt');
+    expect(expired).not.toHaveProperty('attemptID');
 
     const legacySending = { ...oldDraft, clientMessageID: 'synthetic-legacy-send', sendingAt: undefined };
     expect(recoverStaleOpenMausBotSendingEntries([legacySending], 120_001)[0]?.state).toBe('unknown');
+  });
+
+  it('checks the earliest pending send once and releases its claim without a network retry', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(105_000);
+    const scope = openMausBotOutboxScope('user-a');
+    const sending = { botID: botA.id, conversationID: chatA.id, clientMessageID: 'first', idempotencyKey: 'key-1',
+      text: 'synthetic', state: 'sending' as const, createdAt: 1, sendingAt: 100_000, attemptID: 'claim-1' };
+    expect(nextOutboxRecovery(undefined)).toBe(false);
+    await openMausBotMessageOutbox.update(scope, () => [
+      { ...sending, clientMessageID: 'second', idempotencyKey: 'key-2', attemptID: 'claim-2', sendingAt: 104_000 },
+      sending,
+    ]);
+    expect(nextOutboxRecovery(await openMausBotMessageOutbox.read(scope))).toBe(115_000);
+    clock.mockReturnValue(220_000);
+    const pair = await openMausBotMessageOutbox.read(scope);
+    expect(pair.map(item => item.state)).toEqual(['sending', 'unknown']);
+    expect(pair[1]).not.toHaveProperty('attemptID');
+    expect(nextOutboxRecovery(pair)).toBe(4_000);
+    clock.mockReturnValue(224_000);
+    expect(nextOutboxRecovery(await openMausBotMessageOutbox.read(scope))).toBe(false);
+    expect(sendOpenMausBotMessage).not.toHaveBeenCalled();
   });
 
   it('keeps an in-flight send unchanged when another view switches and reloads', async () => {
@@ -141,7 +163,7 @@ describe('Bot conversation drafts', () => {
     const otherAccountScope = openMausBotOutboxScope('user-b');
     await openMausBotMessageOutbox.update(otherAccountScope, () => [delivered]);
     vi.mocked(listOpenMausBotMessages).mockResolvedValue({
-      items: [{ id: 'upstream-synthetic-1', role: 'user', kind: 'text', text: 'delivered', client_message_id: base.clientMessageID }],
+      items: [{ id: 'upstream-synthetic-1', role: 'user', kind: 'text', text: base.text, client_message_id: base.clientMessageID }],
       deliveries: [], has_more: false, active_leaf_id: null, active_client_message_id: null,
     });
     renderAssistant();

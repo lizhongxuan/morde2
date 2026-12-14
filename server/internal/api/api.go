@@ -697,7 +697,10 @@ func clientCredentialRoute(method, path string) bool {
 	case http.MethodGet:
 		switch path {
 		case "/api/me", "/api/me/record-captures", "/api/me/main-conversation", "/api/me/task-approvals", "/api/clients", "/api/devices", "/api/hosts", "/api/hosts/:id", "/api/hosts/:id/workspace-bindings",
-			"/api/bots", "/api/bots/:id", "/api/bot-tasks", "/api/bots/:id/conversations", "/api/bots/:id/conversations/:conversation_id",
+			"/api/bots", "/api/bots/:id", "/api/bots/:id/settings-summary", "/api/bot-tasks", "/api/bot-requests",
+			"/api/bots/:id/resource-grants", "/api/bots/:id/routines",
+			"/api/bots/:id/conversations", "/api/bots/:id/conversations/:conversation_id",
+			"/api/bots/:id/conversations/:conversation_id/delegated-tasks",
 			"/api/bots/:id/conversations/:conversation_id/messages", "/api/bots/:id/conversations/:conversation_id/events",
 			"/api/bots/:id/conversations/:conversation_id/requests/:request_id",
 			"/api/hosts/:id/control",
@@ -732,7 +735,8 @@ func clientCredentialRoute(method, path string) bool {
 		switch path {
 		case "/api/auth/client-web-session", "/api/auth/client-logout", "/api/auth/client-schedule-grant":
 			return true
-		case "/api/bots", "/api/bots/:id/conversations", "/api/bots/:id/conversations/:conversation_id/messages",
+		case "/api/bots", "/api/bots/:id/routines", "/api/bots/:id/routines/:routine_id/runs",
+			"/api/bots/:id/conversations", "/api/bots/:id/conversations/:conversation_id/messages",
 			"/api/bots/:id/conversations/:conversation_id/requests/:request_id/responses", "/api/bots/:id/conversations/:conversation_id/stop",
 			"/api/conversations", "/api/conversations/:id/messages", "/api/tasks", "/api/tasks/:id/actions", "/api/vault/secrets",
 			"/api/skill-imports/preview", "/api/skill-imports", "/api/skills/:id/actions", "/api/skills/:id/shares",
@@ -771,7 +775,8 @@ func clientCredentialRoute(method, path string) bool {
 			return true
 		}
 	case http.MethodPut:
-		return path == "/api/notifications/push/ios" || path == "/api/personal-data/:type/:id" || path == "/api/personal-data/uploads/:upload_id/chunks/:sequence" ||
+		return path == "/api/bots/:id/resource-grants/:host_id/:workspace_id" ||
+			path == "/api/notifications/push/ios" || path == "/api/personal-data/:type/:id" || path == "/api/personal-data/uploads/:upload_id/chunks/:sequence" ||
 			path == "/api/vault/secrets/:id" ||
 			path == "/api/codex/connections/:profile_key/session-discovery-status" ||
 			path == "/api/conversations/:id/message-uploads/:client_message_id" ||
@@ -784,10 +789,12 @@ func clientCredentialRoute(method, path string) bool {
 			path == "/api/projects/:id/conversations/:conversation_id/messages/:message_id/attachments/:client_attachment_id/chunks/:sequence" ||
 			path == "/api/schedules/:id" || path == "/api/model-connections/:id" || path == "/api/me/main-conversation"
 	case http.MethodPatch:
-		return path == "/api/devices/:id" || path == "/api/goals/:id" || path == "/api/bots/:id" ||
+		return path == "/api/devices/:id" || path == "/api/goals/:id" || path == "/api/bots/:id" || path == "/api/bots/:id/model" ||
+			path == "/api/bots/:id/routines/:routine_id/enabled" ||
 			path == "/api/bots/:id/conversations/:conversation_id"
 	case http.MethodDelete:
-		return path == "/api/notifications/push/ios" || path == "/api/clients/:id" || path == "/api/devices/:id" || path == "/api/personal-data/:type/:id" ||
+		return path == "/api/bots/:id/resource-grants/:host_id/:workspace_id" ||
+			path == "/api/notifications/push/ios" || path == "/api/clients/:id" || path == "/api/devices/:id" || path == "/api/personal-data/:type/:id" ||
 			path == "/api/vault/secrets/:id" || path == "/api/skills/:id/shares/:share_id" ||
 			path == "/api/goals/:id" || path == "/api/auth/client-schedule-grant" ||
 			path == "/api/codex/connections/:profile_key" ||
@@ -853,6 +860,8 @@ func writeError(c *gin.Context, err error) {
 	}
 	if appError.Code == domain.CodeConflict {
 		switch appError.Details["reason"] {
+		case "bot_text_model_required":
+			safe.Details["reason"] = "bot_text_model_required"
 		case "personal_object_revision_changed":
 			if base, ok := appError.Details["base_revision"].(int64); ok && base >= 0 {
 				safe.Details["base_revision"] = base

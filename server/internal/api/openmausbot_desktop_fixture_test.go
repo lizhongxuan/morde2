@@ -37,7 +37,7 @@ func TestOpenMausBotDesktopFixture(t *testing.T) {
 		c.JSON(200, gin.H{
 			"service_instance_id": "12345678-1234-4234-8234-123456789abc", "api_version": "1", "hub_version": nil,
 			"event_version": nil, "minimum_client_version": nil, "default_max_request_bytes": 1048576,
-			"supported_features": []string{"password_login", "client_installations", "ordered_client_login"},
+			"supported_features": []string{"password_login", "client_installations", "ordered_client_login", "available_models"},
 		})
 	})
 	webSession := gin.H{"web_session_credential": "test-session", "web_session_expires_at": "2099-01-01T00:00:00Z", "web_session_host_frame_source": "https://*.hosts.example.test"}
@@ -49,6 +49,13 @@ func TestOpenMausBotDesktopFixture(t *testing.T) {
 		c.JSON(200, value)
 	})
 	router.POST("/api/auth/client-web-session", func(c *gin.Context) { c.JSON(200, webSession) })
+	router.GET("/api/available-models", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"items": []gin.H{{"id": "p1234567", "name": "本机测试", "model_name": "synthetic-model",
+				"capabilities": gin.H{"text": true, "vision": false, "tools": false}}},
+			"configuration_status": "configured", "default_model_configured": true, "default_model_id": "p1234567",
+		})
+	})
 	router.GET("/api/me", func(c *gin.Context) {
 		c.JSON(200, gin.H{
 			"id": "u1234567", "name": "本地测试", "role": "user", "status": "approved", "must_change_password": false,

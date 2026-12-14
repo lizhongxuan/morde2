@@ -920,3 +920,42 @@ func TestOpenMausBotConversationsAreIdempotentAndBoundToBotAndOwner(t *testing.T
 		t.Fatalf("Bot B conversations changed by Bot A operation: values=%+v err=%v", bValues, err)
 	}
 }
+
+type botCreationCatalogStub struct {
+	*openMausBotRuntimeStub
+	ready bool
+}
+
+func (r *botCreationCatalogStub) HasOpenMausBotCreationModel(string) (bool, error) {
+	return r.ready, nil
+}
+
+func TestOpenMausBotMissingModelPreventsReservationButNotReplay(t *testing.T) {
+	store := newOpenMausBotStoreStub()
+	runtime := &botCreationCatalogStub{openMausBotRuntimeStub: newOpenMausBotRuntimeStub()}
+	service, err := NewOpenMausBotService(store, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	owner := openMausBotTestPrincipal("u1234567")
+	command := CreateOpenMausBotCommand{Name: "Synthetic", IdempotencyKey: "bot-create-model-1"}
+	_, _, err = service.Create(ctx, owner, command)
+	if domain.CodeOf(err) != domain.CodeConflict || len(store.values) != 0 || len(store.keys) != 0 || runtime.createCalls != 0 {
+		t.Fatalf("empty model catalog reserved a Bot: %v", err)
+	}
+	runtime.ready = true
+	first, replayed, err := service.Create(ctx, owner, command)
+	if err != nil || replayed {
+		t.Fatalf("create after setup: %v", err)
+	}
+	runtime.ready = false
+	second, replayed, err := service.Create(ctx, owner, command)
+	if err != nil || !replayed || second.ID != first.ID || runtime.createCalls != 1 {
+		t.Fatalf("existing receipt lost after catalog change: %v", err)
+	}
+	command.Name = "Changed"
+	if _, _, err := service.Create(ctx, owner, command); domain.CodeOf(err) != domain.CodeConflict {
+		t.Fatalf("conflicting replay: %v", err)
+	}
+}

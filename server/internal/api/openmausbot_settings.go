@@ -32,10 +32,16 @@ type openMausBotSettingsSummaryResponse struct {
 	ToolsBlockedBy   []string                           `json:"tools_blocked_by"`
 }
 
-// registerOpenMausBotSettingsRoutes exposes an owner-scoped read-only
-// projection. Tool details remain unavailable until T09/T10 contracts exist.
+type openMausBotModelService interface {
+	OpenMausBotModelWriteEnabled() bool
+	SetBotModel(context.Context, identity.Principal, string, string) error
+}
+
+// The settings summary remains read-only. Model changes have a separate, narrow contract.
 func registerOpenMausBotSettingsRoutes(group *gin.RouterGroup, service OpenMausBotSettingsSummaryService) {
 	group.GET("/bots/:id/settings-summary", getOpenMausBotSettingsSummary(service))
+	writer, _ := service.(openMausBotModelService)
+	group.PATCH("/bots/:id/model", patchOpenMausBotModel(writer))
 }
 
 func getOpenMausBotSettingsSummary(service OpenMausBotSettingsSummaryService) gin.HandlerFunc {
@@ -67,5 +73,41 @@ func getOpenMausBotSettingsSummary(service OpenMausBotSettingsSummaryService) gi
 		}
 		c.Header("Cache-Control", "private, no-store")
 		c.JSON(http.StatusOK, response)
+	}
+}
+
+func patchOpenMausBotModel(service openMausBotModelService) gin.HandlerFunc {
+	type selection struct {
+		InstanceID string `json:"instanceId"`
+		Model      string `json:"model"`
+	}
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		principal, ok := principalFrom(c)
+		if !ok {
+			unauthenticated(c)
+			return
+		}
+		id, ok := safeID(c, "id", domain.ValidBotProfileID)
+		if !ok {
+			return
+		}
+		var body selection
+		if !decodeStrictTaskJSON(c, &body) {
+			return
+		}
+		if c.Request.URL.RawQuery != "" || body.InstanceID != "morde" || !domain.ValidModelConnectionID(body.Model) {
+			writeError(c, domain.InvalidArgument("model", "Expected a Morde model connection"))
+			return
+		}
+		if service == nil || !service.OpenMausBotModelWriteEnabled() {
+			writeError(c, domain.NewError(domain.CodeHostNotReady, "Managed model selection is unavailable"))
+			return
+		}
+		if err := service.SetBotModel(c.Request.Context(), principal, id, body.Model); err != nil {
+			writeError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"bot": gin.H{"id": id, "modelSelection": body}})
 	}
 }

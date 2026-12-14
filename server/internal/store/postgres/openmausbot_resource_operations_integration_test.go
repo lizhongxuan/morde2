@@ -334,10 +334,18 @@ func TestPostgresOpenMausBotResourceOperationLedgerFencesAndNeverReplaysUnknown(
 		claims[0].CancellationClaimOwner != "worker-resource-cancel" || claims[0].CancellationAttempts != 1 {
 		t.Fatalf("claim revoked Host operation = %+v err=%v", claims, err)
 	}
+	other, err := store.ClaimOpenMausBotResourceOperationsForCancellation(ctx, "worker-other", 30*time.Second, 8)
+	if err != nil || len(other) != 0 {
+		t.Fatalf("active cancellation claim was taken again: count=%d err=%v", len(other), err)
+	}
 	if err := store.ReleaseOpenMausBotResourceCancellationClaim(ctx, hostOperation.Key, "worker-other", time.Second); err == nil {
 		t.Fatal("different worker released a cancellation claim")
 	}
 	cancellationProof := json.RawMessage(`{"runtime_status":"cancelled","operation_id":"` + hostDispatched.OperationID + `"}`)
+	if _, err := store.SettleRevokedOpenMausBotResourceOperation(ctx, hostOperation.Key, "worker-other",
+		claims[0].LeaseVersion, task.OperationCancelled, cancellationProof); err == nil {
+		t.Fatal("a different worker settled an active cancellation claim")
+	}
 	settled, err := store.SettleRevokedOpenMausBotResourceOperation(ctx, hostOperation.Key, "worker-resource-cancel",
 		claims[0].LeaseVersion, task.OperationCancelled, cancellationProof)
 	if err != nil || settled.Status != task.OperationCancelled || settled.CancellationClaimOwner != "" {
