@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
-import { listOpenMausBotPendingRequests, getOpenMausBotConversationRequest } from '../app/openmausbot-api';
+import { listOpenMausBotPendingRequests, getOpenMausBotConversationRequest, respondOpenMausBotConversationRequest } from '../app/openmausbot-api';
 import { BotInbox } from './BotInbox';
 
 vi.mock('../app/openmausbot-api', () => ({
@@ -17,7 +17,7 @@ vi.mock('../app/openmausbot-request-action-ledger', () => ({
 }));
 
 const item = {
-  bot_id: 'bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', bot_name: '研究助手', conversation_id: 'c1234567',
+  revision: 'a'.repeat(64), bot_id: 'bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', bot_name: '研究助手', conversation_id: 'c1234567',
   request_id: 'r1234567', message_id: 'm1234567', title: '读取资料', summary: '仅访问选中的工作区',
   tool: 'read_file', options: ['Allow', 'Deny'], kind: 'permission' as const, at: '2026-12-14T10:00:00Z',
 };
@@ -54,6 +54,22 @@ describe('Bot 待处理', () => {
     expect(screen.queryByText(item.title)).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it.each(['settled', 'target', 'revision', 'revoked'] as const)('rechecks %s before dispatching a decision', async (mode) => {
+    const user = userEvent.setup();
+    const pending = { ...item, state: 'pending' as const, answered: '', answered_text: '', read_only_reason: '' };
+    list.mockResolvedValue(page);
+    const read = vi.mocked(getOpenMausBotConversationRequest).mockResolvedValueOnce(pending);
+    if (mode === 'revoked') read.mockRejectedValueOnce(new ApiError({ code: 'forbidden', status: 403, message: 'private' }));
+    else read.mockResolvedValueOnce({ ...pending, ...(mode === 'settled' ? { state: 'settled' as const } :
+      mode === 'target' ? { message_id: 'm8765432' } : { revision: 'b'.repeat(64) }) });
+    show();
+    await user.click(await screen.findByRole('button', { name: '处理' }));
+    await user.click(await screen.findByRole('button', { name: '允许' }));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(respondOpenMausBotConversationRequest).not.toHaveBeenCalled();
   });
 
   it('requires the original message and target to match before offering approval', async () => {

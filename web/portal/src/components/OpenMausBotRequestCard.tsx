@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../api/client';
 import { messageQueryKey } from '../app/bot-workbench';
@@ -6,7 +6,7 @@ import { getOpenMausBotConversationRequest, respondOpenMausBotConversationReques
 import { openMausBotOutboxScope } from '../app/openmausbot-message-outbox';
 import { openMausBotRequestActionLedger, type OpenMausBotRequestAction } from '../app/openmausbot-request-action-ledger';
 
-function settledLabel(answer: string) {
+export function settledLabel(answer: string) {
   switch (answer.toLowerCase()) {
     case 'allow': case 'allowed': return '已允许';
     case 'deny': case 'denied': return '已拒绝';
@@ -21,11 +21,17 @@ function requestQueryKey(userID: string, botID: string, conversationID: string, 
 
 export function OpenMausBotRequestCard(props: {
   userID: string; botID: string; conversationID: string; requestID: string; previewTitle?: string;
-  expected?: { message_id: string; kind: string; title: string; summary: string; tool?: string };
+  expected?: { message_id: string; kind: string };
 }) {
   const { userID, botID, conversationID, requestID } = props;
   const client = useQueryClient();
   const [answer, setAnswer] = useState('');
+  const submitting = useRef(false);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const actionIdentity = useMemo(() => ({ scope: openMausBotOutboxScope(userID), botID, conversationID, requestID }),
     [botID, conversationID, requestID, userID]);
   const actionIdentityKey = JSON.stringify([actionIdentity.scope, botID, conversationID, requestID]);
@@ -50,13 +56,10 @@ export function OpenMausBotRequestCard(props: {
   const queryKey = requestQueryKey(userID, botID, conversationID, requestID);
   useEffect(() => {
     let active = true;
-    void openMausBotRequestActionLedger.read(actionIdentity).then(async (stored) => {
+    void openMausBotRequestActionLedger.read(actionIdentity).then((stored) => {
       if (!active) return;
       const safeStored = stored?.state === 'dispatching' ? { ...stored, state: 'unknown' as const } : stored;
       setActionView({ key: actionIdentityKey, ready: true, record: safeStored, storageError: '', message: '' });
-      if (stored?.state === 'dispatching') {
-        await openMausBotRequestActionLedger.setState(actionIdentity, 'unknown').catch(() => undefined);
-      }
     }).catch(() => {
       if (!active) return;
       setActionView({ key: actionIdentityKey, ready: true, record: null,
@@ -69,10 +72,19 @@ export function OpenMausBotRequestCard(props: {
     queryFn: () => getOpenMausBotConversationRequest({ botID, conversationID, requestID }),
     enabled: Boolean(userID && botID && conversationID && requestID),
     retry: false,
+    refetchOnWindowFocus: false,
   });
   const refreshConversation = async () => {
+    const result = await request.refetch();
+    if (result.isSuccess && result.data.state === 'settled' && result.data.bot_id === botID &&
+        result.data.conversation_id === conversationID && result.data.request_id === requestID &&
+        result.data.message_id === request.data?.message_id) {
+      // The inbox refresh can unmount the card before its effect runs.
+      await openMausBotRequestActionLedger.resolve({ ...actionIdentity, messageID: result.data.message_id }).catch(() => undefined);
+    }
     await Promise.all([
-      client.invalidateQueries({ queryKey }),
+      client.invalidateQueries({ queryKey: ['openmausbot-recent-actions', userID] }),
+      client.invalidateQueries({ queryKey: ['openmausbot-task-feed', userID] }),
       client.invalidateQueries({ queryKey: ['openmausbot-pending', userID] }),
       client.invalidateQueries({ queryKey: messageQueryKey(userID, botID, conversationID) }),
     ]);
@@ -101,7 +113,7 @@ export function OpenMausBotRequestCard(props: {
       request.data.request_id !== requestID || request.data.state !== 'settled' || !request.isSuccess || request.isFetching ||
       (expectedMessageID !== undefined && request.data.message_id !== expectedMessageID)) return;
     let active = true;
-    void openMausBotRequestActionLedger.resolve(actionIdentity).then(() => {
+    void openMausBotRequestActionLedger.resolve({ ...actionIdentity, messageID: request.data.message_id }).then(() => {
       if (!active) return;
       updateActionView({ record: null, storageError: '', message: '已从服务端核对请求结束状态。' });
     }).catch(() => {
@@ -112,6 +124,8 @@ export function OpenMausBotRequestCard(props: {
   }, [actionIdentity, actionReady, actionRecord, botID, conversationID, expectedMessageID, request.data, request.isFetching, request.isSuccess, requestID, updateActionView]);
   const response = useMutation({
     mutationFn: respondOpenMausBotConversationRequest,
+    retry: false,
+    networkMode: 'always',
     onSuccess: async (receipt) => {
       await persistActionState(receipt.state === 'unknown' ? 'unknown' : 'submitted');
       if (receipt.state === 'unknown') {
@@ -133,26 +147,47 @@ export function OpenMausBotRequestCard(props: {
   });
   const value = request.isSuccess ? request.data : undefined;
   const expected = props.expected;
+  // Inbox titles are thread names and summaries are localized and truncated.
+  // Only the exact detail card is actionable. Its revision is rechecked on POST.
   const matchesScope = value?.bot_id === botID && value.conversation_id === conversationID && value.request_id === requestID &&
-    (!expected || (expected.message_id === value.message_id && expected.kind === value.kind && expected.title === value.title &&
-      expected.summary === value.summary && (expected.tool ?? '') === value.tool));
+    (!expected || (expected.message_id === value.message_id && (value.state === 'read_only' || expected.kind === value.kind)));
   const canRespond = Boolean(!request.isFetching && matchesScope && value?.state === 'pending' &&
     actionReady && !actionStorageError && !actionRecord &&
     ((value.kind === 'permission' && value.options.length === 2 && value.options.includes('Allow') && value.options.includes('Deny')) || value.kind === 'question'));
   const submit = async (behavior: 'allow' | 'deny' | 'answer', message?: string) => {
-    if (!canRespond || response.isPending) return;
-    updateActionView({ message: '正在保存本地操作记录…' });
+    if (!canRespond || !value || response.isPending || submitting.current) return;
+    submitting.current = true;
+    updateActionView({ message: '正在核对最新请求…' });
     try {
-      const claim = await openMausBotRequestActionLedger.begin(actionIdentity);
+      const fresh = await request.refetch();
+      if (!active.current) return;
+      const current = fresh.data;
+      if (!fresh.isSuccess || !current || current.state !== 'pending' || current.revision !== value.revision ||
+          current.bot_id !== botID || current.conversation_id !== conversationID ||
+          current.request_id !== requestID || current.message_id !== value.message_id) {
+        setAnswer('');
+        updateActionView({ message: '请求已变化或暂时无法核对。本次操作未提交，请重新查看。' });
+        await client.invalidateQueries({ queryKey: ['openmausbot-pending', userID] });
+        return;
+      }
+      const claim = await openMausBotRequestActionLedger.begin({ ...actionIdentity, messageID: value.message_id });
       if (!claim.claimed) {
         const safeAction = claim.action.state === 'dispatching' ? { ...claim.action, state: 'unknown' as const } : claim.action;
         updateActionView({ record: safeAction, message: '此请求已有操作记录，正在核对状态；不会重复提交。' });
+        await refreshConversation();
+        return;
+      }
+      if (!active.current) {
+        // Only this claimant can reach here, and no POST has been dispatched.
+        await openMausBotRequestActionLedger.discardUnsent(claim.action);
         return;
       }
       updateActionView({ record: claim.action, message: '操作已发出，正在核对状态…' });
-      response.mutate({ botID, conversationID, requestID, behavior, ...(message ? { message } : {}) });
+      response.mutate({ botID, conversationID, requestID, revision: value.revision, behavior, ...(message ? { message } : {}) });
     } catch {
       updateActionView({ storageError: '无法安全保存本地操作记录，尚未提交请求。请重新读取本地记录后再处理。', message: '' });
+    } finally {
+      submitting.current = false;
     }
   };
   const retryReadActionLedger = useCallback(async () => {
@@ -164,7 +199,6 @@ export function OpenMausBotRequestCard(props: {
       const safeStored = stored?.state === 'dispatching' ? { ...stored, state: 'unknown' as const } : stored;
       updateActionView({ ready: true, record: safeStored, storageError: '',
         message: safeStored ? '发现未完成的操作记录，请先核对服务端状态。' : '未发现已提交的操作记录，可以继续处理。' });
-      if (stored?.state === 'dispatching') await openMausBotRequestActionLedger.setState(actionIdentity, 'unknown').catch(() => undefined);
     } catch {
       updateActionView({ ready: true, storageError: '仍无法读取本地操作记录，处理按钮继续锁定。请检查浏览器本地存储后重试。', message: '' });
     } finally {

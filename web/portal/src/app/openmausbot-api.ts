@@ -98,6 +98,9 @@ export type OpenMausBotTask = {
   updated_at?: string;
   thread_id?: string;
   conversation_id?: string;
+  main_bot_id?: string;
+  main_conversation_id?: string;
+  delegation_id?: string;
   routine_id?: string;
   routine_run_id?: string;
   waiting_on?: { kind: 'bot' | 'person'; name?: string };
@@ -113,6 +116,7 @@ export type OpenMausBotTaskPage = {
 };
 
 export type OpenMausBotConversationRequest = {
+  revision: string;
   bot_id: string;
   conversation_id: string;
   request_id: string;
@@ -248,7 +252,7 @@ const openMausBotEndedDetails = new Set<OpenMausBotTaskStatusDetail>(['done', 'f
 
 function parseOpenMausBotTaskPage(value: unknown): OpenMausBotTaskPage | null {
   if (!isRecord(value) || !Array.isArray(value.items) || !isTimestampString(value.as_of) ||
-    typeof value.has_more !== 'boolean' || (value.next_cursor !== null && typeof value.next_cursor !== 'string') ||
+    typeof value.has_more !== 'boolean' || (value.next_cursor != null && typeof value.next_cursor !== 'string') ||
     !Number.isSafeInteger(value.history_window_days) || Number(value.history_window_days) < 1 ||
     typeof value.truncated !== 'boolean') return null;
   if (value.has_more && (typeof value.next_cursor !== 'string' || !value.next_cursor)) return null;
@@ -271,6 +275,12 @@ function parseOpenMausBotTaskPage(value: unknown): OpenMausBotTaskPage | null {
       if (entry[key] !== undefined && (typeof entry[key] !== 'string' || !entry[key] || entry[key].length > 512)) return null;
     }
     if (entry.why !== undefined && (typeof entry.why !== 'string' || entry.why.length > 160)) return null;
+    // Older servers and unmapped/archived parent conversations omit the entire link.
+    const parent = source === 'handoff' && typeof entry.main_bot_id === 'string' && /^bot_[a-f0-9]{32}$/.test(entry.main_bot_id) &&
+      typeof entry.main_conversation_id === 'string' && /^c[a-z0-9]{7}$/.test(entry.main_conversation_id) &&
+      typeof entry.delegation_id === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(entry.delegation_id)
+      ? { main_bot_id: entry.main_bot_id, main_conversation_id: entry.main_conversation_id, delegation_id: entry.delegation_id }
+      : {};
     let waitingOn: OpenMausBotTask['waiting_on'];
     if (entry.waiting_on !== undefined) {
       if (!isRecord(entry.waiting_on) || (entry.waiting_on.kind !== 'bot' && entry.waiting_on.kind !== 'person') ||
@@ -279,7 +289,7 @@ function parseOpenMausBotTaskPage(value: unknown): OpenMausBotTaskPage | null {
     }
     items.push({
       id: entry.id, source, bot_id: entry.bot_id, bot_name: entry.bot_name, title: entry.title,
-      status, status_detail: statusDetail,
+      status, status_detail: statusDetail, ...parent,
       ...(typeof entry.updated_at === 'string' ? { updated_at: entry.updated_at } : {}),
       ...(typeof entry.thread_id === 'string' ? { thread_id: entry.thread_id } : {}),
       ...(typeof entry.conversation_id === 'string' ? { conversation_id: entry.conversation_id } : {}),
@@ -319,6 +329,7 @@ export function listOpenMausBotTasks(input: { botID?: string; cursor?: string | 
 
 function isOpenMausBotConversationRequest(value: unknown): value is OpenMausBotConversationRequest {
   return isRecord(value) && typeof value.bot_id === 'string' && typeof value.conversation_id === 'string' &&
+    typeof value.revision === 'string' && /^[a-f0-9]{64}$/u.test(value.revision) &&
     typeof value.request_id === 'string' && typeof value.message_id === 'string' &&
     ['permission', 'question', 'unknown'].includes(String(value.kind)) &&
     ['pending', 'settled', 'read_only'].includes(String(value.state)) &&
@@ -327,8 +338,8 @@ function isOpenMausBotConversationRequest(value: unknown): value is OpenMausBotC
     typeof value.answered === 'string' && typeof value.answered_text === 'string' && typeof value.read_only_reason === 'string';
 }
 
-function validateActionReceipt(value: unknown, states: readonly string[]): OpenMausBotRequestActionReceipt {
-  if (!isRecord(value) || typeof value.state !== 'string' || !states.includes(value.state) ||
+function validateActionReceipt(value: unknown, key: 'request_id' | 'client_message_id', id: string, states: readonly string[]): OpenMausBotRequestActionReceipt {
+  if (!isRecord(value) || typeof value.state !== 'string' || value[key] !== id || !states.includes(value.state) ||
     (value.request_id !== undefined && typeof value.request_id !== 'string') ||
     (value.client_message_id !== undefined && typeof value.client_message_id !== 'string')) {
     throw new ApiError({ message: '服务器返回的操作状态无法读取', code: 'internal', status: 502 });
@@ -439,19 +450,19 @@ export function getOpenMausBotConversationRequest(input: { botID: string; conver
 }
 
 export function respondOpenMausBotConversationRequest(input: {
-  botID: string; conversationID: string; requestID: string; behavior: 'allow' | 'deny' | 'answer'; message?: string;
+  botID: string; conversationID: string; requestID: string; revision: string; behavior: 'allow' | 'deny' | 'answer'; message?: string;
 }) {
   const path = `${openMausBotConversationRequestPath(input.botID, input.conversationID, input.requestID)}/responses`;
   return requestOpenMausBotJSON<unknown>(path, {
-    method: 'POST', body: JSON.stringify({ behavior: input.behavior, ...(input.message ? { message: input.message } : {}) }),
-  }).then((value) => validateActionReceipt(value, ['submitted', 'already_settled', 'unknown']));
+    method: 'POST', body: JSON.stringify({ revision: input.revision, behavior: input.behavior, ...(input.message ? { message: input.message } : {}) }),
+  }).then((value) => validateActionReceipt(value, 'request_id', input.requestID, ['submitted', 'already_settled', 'unknown']));
 }
 
 export function stopOpenMausBotMessage(input: { botID: string; conversationID: string; clientMessageID: string }) {
   const path = `/api/bots/${encodeURIComponent(input.botID)}/conversations/${encodeURIComponent(input.conversationID)}/stop`;
   return requestOpenMausBotJSON<unknown>(path, {
     method: 'POST', body: JSON.stringify({ client_message_id: input.clientMessageID }),
-  }).then((value) => validateActionReceipt(value, ['stop_requested', 'already_stopped', 'unknown']));
+  }).then((value) => validateActionReceipt(value, 'client_message_id', input.clientMessageID, ['stop_requested', 'already_stopped', 'unknown']));
 }
 
 export async function listOpenMausBots(): Promise<{ items: OpenMausBot[] }> {

@@ -415,7 +415,7 @@ export interface paths {
         put?: never;
         /**
          * Submit an allow, deny or free-text answer to a whitelisted request card
-         * @description Morde re-reads the owner-scoped card before acting. Only basic permission cards accept allow or deny, and only basic free-text question cards accept answer. A 202 reports that the upstream action was submitted or its outcome is unknown; it does not report task completion. Refresh the transcript to reconcile unknown outcomes before trying again.
+         * @description Send the revision returned by the request detail GET. Morde re-reads the card under the current account and rejects a missing or malformed revision (400) or a changed card (409). Allow and deny require a basic permission card with those two choices. Answer accepts free text for one supported question. A 202 describes submission only. Re-read the exact request to reconcile an unknown outcome without repeating the POST.
          */
         post: operations["respondOpenMausBotConversationRequest"];
         delete?: never;
@@ -10359,6 +10359,8 @@ export interface components {
         };
         /** @description Sanitized Morde projection of an upstream request card; unsupported card protocols remain read-only. */
         OpenMausBotConversationRequest: {
+            /** @description Exact account-bound request revision from the detail response */
+            revision: string;
             bot_id: string;
             conversation_id: components["schemas"]["ConversationId"];
             request_id: string;
@@ -10376,6 +10378,8 @@ export interface components {
             read_only_reason: string;
         };
         OpenMausBotRequestResponseRequest: {
+            /** @description Exact account-bound request revision from the detail response */
+            revision: string;
             /** @enum {string} */
             behavior: "allow" | "deny" | "answer";
             message?: string;
@@ -10512,6 +10516,10 @@ export interface components {
             updated_at?: string;
             thread_id?: string;
             conversation_id?: components["schemas"]["ConversationId"];
+            /** @description Present together with main_conversation_id and delegation_id only for a handoff with an owner-mapped opener. */
+            main_bot_id?: string;
+            main_conversation_id?: components["schemas"]["ConversationId"];
+            delegation_id?: string;
             routine_id?: string;
             routine_run_id?: string;
             waiting_on?: components["schemas"]["OpenMausBotTaskFeedWaitingOn"];

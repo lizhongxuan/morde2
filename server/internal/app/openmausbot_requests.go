@@ -1,9 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -48,6 +52,20 @@ type OpenMausBotConversationRequest struct {
 	Answered       string
 	AnsweredText   string
 	ReadOnlyReason string
+}
+
+// Revision binds a decision to the signed-in account and the exact card shown.
+// This is a precondition, never an authorization credential.
+func (r OpenMausBotConversationRequest) Revision(ownerID string) string {
+	raw, err := json.Marshal(struct {
+		Owner string
+		Card  OpenMausBotConversationRequest
+	}{ownerID, r})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 type OpenMausBotRequestRuntime interface {
@@ -162,7 +180,7 @@ func openMausBotRequestMessageID(payload json.RawMessage) (string, error) {
 }
 
 func (s *OpenMausBotService) RespondConversationRequest(ctx context.Context, principal identity.Principal,
-	botID, conversationID, requestID, behavior, message string) (OpenMausBotRequestActionResult, error) {
+	botID, conversationID, requestID, revision, behavior, message string) (OpenMausBotRequestActionResult, error) {
 	if err := validateConversationPrincipal(principal, identity.ScopeTaskSubmit); err != nil {
 		return OpenMausBotRequestActionResult{}, err
 	}
@@ -179,9 +197,15 @@ func (s *OpenMausBotService) RespondConversationRequest(ctx context.Context, pri
 	if request.State != OpenMausBotRequestPending {
 		return OpenMausBotRequestActionResult{}, domain.NewError(domain.CodeConflict, "this request has already settled")
 	}
+	if revision == "" || revision != request.Revision(principal.UserID) {
+		return OpenMausBotRequestActionResult{}, domain.NewError(domain.CodeConflict, "request changed since review")
+	}
 	message = strings.TrimSpace(message)
 	switch request.Kind {
 	case OpenMausBotRequestPermission:
+		if len(request.Options) != 2 || !slices.Contains(request.Options, "Allow") || !slices.Contains(request.Options, "Deny") {
+			return OpenMausBotRequestActionResult{}, domain.NewError(domain.CodeConflict, "permission choices are not supported")
+		}
 		if (behavior != "allow" && behavior != "deny") || message != "" {
 			return OpenMausBotRequestActionResult{}, domain.InvalidArgument("response", "permission requests require allow or deny without a message")
 		}
@@ -368,6 +392,9 @@ func projectOpenMausBotRequest(payload json.RawMessage, botID, conversationID st
 		request.State = cardState
 		request.ReadOnlyReason = ""
 	} else if typeName == "question" && openMausBotRequestCardKeysAllowed(message.Card) {
+		if raw, found := message.Card["questionRequest"]; found && !projectSingleTextQuestion(raw, &request) {
+			return openMausBotRequestReadOnly(request), true, nil
+		}
 		request.Kind = OpenMausBotRequestQuestion
 		request.State = cardState
 		request.ReadOnlyReason = ""
@@ -375,21 +402,67 @@ func projectOpenMausBotRequest(payload json.RawMessage, botID, conversationID st
 	return request, true, nil
 }
 
+// Match upstream answerableInWords for a single tool question. Unsupported
+// protocols (including fixed choices and multi-select) stay read-only.
+func projectSingleTextQuestion(raw json.RawMessage, request *OpenMausBotConversationRequest) bool {
+	var form struct {
+		Version   int    `json:"version"`
+		Origin    string `json:"origin"`
+		Questions []struct {
+			Question    string `json:"question"`
+			Header      string `json:"header"`
+			MultiSelect bool   `json:"multiSelect"`
+			Options     []struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&form) != nil || form.Version != 1 || (form.Origin != "" && form.Origin != "tool") || len(form.Questions) != 1 {
+		return false
+	}
+	q := form.Questions[0]
+	if q.MultiSelect || strings.TrimSpace(q.Question) == "" || q.Options == nil || len(q.Options) > 8 {
+		return false
+	}
+	summary := q.Question
+	options := make([]string, 0, len(q.Options))
+	for _, option := range q.Options {
+		if strings.TrimSpace(option.Label) == "" || utf8.RuneCountInString(option.Label) > 256 {
+			return false
+		}
+		options = append(options, option.Label)
+		if option.Description != "" {
+			summary += "\n" + option.Label + " · " + option.Description
+		}
+	}
+	if utf8.RuneCountInString(summary) > 10000 {
+		return false
+	}
+	request.Summary, request.Options = summary, options
+	return true
+}
+
 func openMausBotRequestCardKeysAllowed(card map[string]json.RawMessage) bool {
 	for key := range card {
 		switch key {
 		case "title", "subtitle", "summaryCode", "summaryParams", "options", "requestId", "requestType", "answered", "answeredText", "answeredBy", "dismissed", "expired", "stopped", "tool", "held", "heldCode":
 		case "questionRequest":
-			return false
+			if requestStringField(card, "requestType") != "question" {
+				return false
+			}
 		default:
 			return false
 		}
 	}
 	return true
 }
+
 func openMausBotRequestCardState(card map[string]json.RawMessage) OpenMausBotRequestState {
-	var dismissed, expired, stopped bool
-	if !openMausBotOptionalBool(card, "dismissed", &dismissed) || !openMausBotOptionalBool(card, "expired", &expired) ||
+	var dismissed, expired, stopped, held bool
+	if !openMausBotOptionalBool(card, "held", &held) || held || !openMausBotOptionalBool(card, "dismissed", &dismissed) || !openMausBotOptionalBool(card, "expired", &expired) ||
 		!openMausBotOptionalBool(card, "stopped", &stopped) || !openMausBotOptionalString(card, "answered") ||
 		!openMausBotOptionalString(card, "answeredText") {
 		return OpenMausBotRequestReadOnly
@@ -405,7 +478,7 @@ func openMausBotOptionalBool(card map[string]json.RawMessage, key string, value 
 	if !found {
 		return true
 	}
-	return json.Unmarshal(raw, value) == nil
+	return (string(raw) == "true" || string(raw) == "false") && json.Unmarshal(raw, value) == nil
 }
 
 func openMausBotOptionalString(card map[string]json.RawMessage, key string) bool {
@@ -414,7 +487,7 @@ func openMausBotOptionalString(card map[string]json.RawMessage, key string) bool
 		return true
 	}
 	var value string
-	return json.Unmarshal(raw, &value) == nil
+	return string(raw) != "null" && json.Unmarshal(raw, &value) == nil
 }
 
 func boundedOpenMausBotRequestString(card map[string]json.RawMessage, key string, maxRunes int) (string, bool) {

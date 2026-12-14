@@ -62,7 +62,8 @@ const badCursors = [];
 let botReadMode = 'ready';
 const question = { bot_id: secondBotID, bot_name: 'Second Bot', conversation_id: betaConversationID, request_id: 'request_01',
   message_id: 'message_01', kind: 'question', title: '请选择整理范围', summary: '本次要整理哪些资料？', tool: '', options: ['项目文档', '公开材料'], at: future };
-const requestPath = `/api/bots/${secondBotID}/conversations/${betaConversationID}/requests/${question.request_id}`;
+const reviewPath = `/api/bots/${secondBotID}/conversations/${betaConversationID}/requests/`;
+const reviews = new Map([[question.request_id, { ...question, revision: 'a'.repeat(64), state: 'pending' }]]);
 let dropNextChatReceipt = true;
 let nextChatRefusal;
 
@@ -77,14 +78,19 @@ async function readJSON(request) {
 }
 
 // Opt-in tests forward desktop login and Bot requests to one isolated Go router.
-const managed = process.argv[2] === '--managed-runtime';
+const delegationMode = process.argv[2] === '--managed-runtime' && process.argv[3] === 'delegations';
+const managed = process.argv[2] === '--managed-runtime' && !delegationMode;
+const delegationAction = process.env.MORDE_TEST_DELEGATION;
+delete process.env.MORDE_TEST_DELEGATION;
 const botOrigin = process.env.MORDE_TEST_BOT_ORIGIN;
 const otherUser = managed && process.argv[3] === 'other';
 const managedResponses = [];
+const startedOrigin = process.env.MORDE_TEST_MODEL_STARTED;
+delete process.env.MORDE_TEST_MODEL_STARTED;
 delete process.env.MORDE_TEST_BOT_ORIGIN;
-if (managed) {
+if (managed || delegationMode) {
   assert.ok(/^http:\/\/127\.0\.0\.1:\d{1,5}$/u.test(botOrigin), 'expected a local Go fixture');
-  assert.ok(['other', 'owner', 'reopen'].includes(process.argv[3]));
+  assert.ok(['other', 'owner', 'reopen', 'actions', 'delegations'].includes(process.argv[3]));
 }
 
 // Exercise the two sides of the acceptance boundary in the real desktop run.
@@ -117,6 +123,10 @@ async function proxyManagedAPI(request, response, url) {
   for (const name of ['accept', 'content-type', 'idempotency-key', 'last-event-id', 'cookie', 'authorization']) {
     if (request.headers[name]) headers[name] = request.headers[name];
   }
+  if (delegationMode) {
+    delete headers.authorization;
+    delete headers.cookie;
+  }
   const upstream = httpRequest(botOrigin + url.pathname + url.search, { method: request.method, headers }, result => {
     managedResponses.push([url.pathname, result.statusCode]);
     result.on('error', () => response.destroy());
@@ -140,6 +150,9 @@ async function proxyManagedAPI(request, response, url) {
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', 'http://127.0.0.1');
+  if (delegationMode && (url.pathname === '/api/bot-tasks' || url.pathname.endsWith('/delegated-tasks'))) {
+    return proxyManagedAPI(request, response, url);
+  }
   if (managed && /^\/api\/(capabilities|auth|me|bots|bot-tasks|bot-requests|available-models)(?:\/|$)/u.test(url.pathname)) {
     return proxyManagedAPI(request, response, url);
   }
@@ -160,13 +173,27 @@ const server = createServer(async (request, response) => {
     { id: 'p7654321', name: 'Qwen', model_name: 'qwen-plus', capabilities: { text: true, tools: true, vision: false } }],
     configuration_status: 'configured', default_model_configured: true, default_model_id: 'p1234567' });
   if (url.pathname === '/api/me/task-approvals') return json({ items: [], pending_count: 0, next_cursor: null });
-  if (url.pathname === '/api/bot-requests') return json({ items: answers.length ? [] : [question], pending_count: answers.length ? 0 : 1,
-    next_cursor: '', has_more: false, as_of: future });
-  if (url.pathname === requestPath && request.method === 'GET') return json({ ...question, state: answers.length ? 'settled' : 'pending',
-    answered: answers.length ? 'answer' : '', answered_text: answers[0]?.message ?? '', read_only_reason: '' });
-  if (url.pathname === requestPath + '/responses' && request.method === 'POST') {
-    answers.push(await readJSON(request));
-    return json({ request_id: question.request_id, state: 'submitted' });
+  if (url.pathname === '/api/bot-requests') {
+    const items = [...reviews.values()].filter(item => item.state === 'pending');
+    return json({ items, pending_count: items.length, next_cursor: '', has_more: false, as_of: future });
+  }
+  if (url.pathname.startsWith(reviewPath)) {
+    const [id, action] = url.pathname.slice(reviewPath.length).split('/');
+    const card = reviews.get(id);
+    if (!card || card.revoked) return json({ error: { code: 'forbidden' } }, 403);
+    if (!action && request.method === 'GET') return json({ answered: '', answered_text: '', read_only_reason: '', ...card });
+    if (action === 'responses' && request.method === 'POST') {
+      const body = await readJSON(request);
+      answers.push({ id, ...body });
+      if (body.revision !== card.revision || card.state !== 'pending') return json({ error: { code: 'conflict' } }, 409);
+      Object.assign(card, { state: 'settled', answered: body.behavior, answered_text: body.message ?? '' });
+      if (card.lost) {
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': 90 });
+        response.write('{');
+        return response.end();
+      }
+      return json({ request_id: id, state: 'submitted' });
+    }
   }
   if (url.pathname === '/api/bots' && request.method === 'POST') {
     const body = await readJSON(request);
@@ -353,9 +380,9 @@ async function confirmModel(page, expected) {
 
 // Exercise two independent renderers with the same desktop session and
 // IndexedDB. No separate web client or injected authorization is involved.
-async function retryFromTwoWindows(app, page, originalRetry, text) {
+async function withPeer(app, page, exercise) {
   const target = new URL(page.url());
-  assert.ok(target.protocol === 'http:' && target.hostname === '127.0.0.1' && target.pathname === '/assistant');
+  assert.ok(target.protocol === 'http:' && target.hostname === '127.0.0.1' && ['/assistant', '/reviews'].includes(target.pathname));
   const [peer, id] = await Promise.all([
     page.context().waitForEvent('page', { timeout: 10000 }),
     app.evaluate(async ({ BrowserWindow, webContents }, url) => {
@@ -370,6 +397,14 @@ async function retryFromTwoWindows(app, page, originalRetry, text) {
     }, target.href),
   ]);
   try {
+    await exercise(peer);
+  } finally {
+    await app.evaluate(({ BrowserWindow }, windowID) => BrowserWindow.fromId(windowID)?.destroy(), id);
+  }
+}
+
+async function retryFromTwoWindows(app, page, originalRetry, text) {
+  await withPeer(app, page, async peer => {
     const rows = peer.locator('.omb-message-row');
     const retry = rows.filter({ hasText: text }).getByRole('button', { name: '用原消息重试' });
     await retry.waitFor({ timeout: 10000 });
@@ -382,8 +417,55 @@ async function retryFromTwoWindows(app, page, originalRetry, text) {
     await page.locator('.omb-message-row').filter({ hasText: 'Synthetic PostgreSQL reply' }).waitFor();
     assert.equal(managedAttempts.length - before, 1, 'two windows must share one send claim');
     assert.equal(await rows.filter({ hasText: text }).count(), 1);
-  } finally {
-    await app.evaluate(({ BrowserWindow }, windowID) => BrowserWindow.fromId(windowID)?.destroy(), id);
+  });
+}
+
+async function exerciseDecisions(app, page, inbox) {
+  const action = (view, name) => view.getByRole('button', { name, exact: true });
+  const open = async (suffix) => {
+    const card = { ...question, request_id: `request_${suffix}`, message_id: `message_${suffix}`,
+      kind: 'permission', title: `查看资料 ${suffix}`, summary: '仅限选定工作区', tool: 'read_file',
+      options: ['Allow', 'Deny'], state: 'pending', revision: 'b'.repeat(64) };
+    reviews.set(card.request_id, card);
+    await action(inbox, '刷新请求').click();
+    await action(inbox, '处理').click();
+    await action(inbox, '允许').waitFor();
+    return card;
+  };
+  const concurrent = await open('concurrent');
+  await withPeer(app, page, async peer => {
+    const other = peer.getByRole('region', { name: 'Bot 待处理' });
+    await action(other, '处理').click();
+    await action(other, '允许').waitFor();
+    await Promise.all([inbox, other].map(view => action(view, '允许').evaluate(button => button.click())));
+    await Promise.all([inbox, other].map(view => view.getByText('暂无 Bot 请求。').waitFor()));
+    assert.deepEqual(answers.filter(row => row.id === concurrent.request_id),
+      [{ id: concurrent.request_id, behavior: 'allow', revision: concurrent.revision }]);
+  });
+  const denied = await open('deny');
+  denied.lost = true;
+  await action(inbox, '拒绝').click();
+  await inbox.getByText('暂无 Bot 请求。').waitFor();
+  await inbox.locator('summary').click();
+  await inbox.getByText('已拒绝', { exact: true }).waitFor();
+  await inbox.getByText('已允许', { exact: true }).waitFor();
+  await inbox.getByText('已答复', { exact: true }).waitFor();
+  await inbox.locator('summary').click();
+  assert.deepEqual(answers.at(-1), { id: denied.request_id, behavior: 'deny', revision: denied.revision });
+  for (const reason of ['expired', 'revoked', 'changed']) {
+    const card = await open(reason);
+    if (reason === 'expired') card.state = 'settled';
+    if (reason === 'revoked') { card.revoked = true; card.state = 'unavailable'; }
+    if (reason === 'changed') { card.summary = '另一个工作区'; card.revision = 'c'.repeat(64); }
+    await action(inbox, '允许').click();
+    if (reason === 'changed') {
+      await action(inbox, '处理').waitFor();
+      assert.equal(await action(inbox, '允许').count(), 0);
+      card.state = 'settled';
+      await action(inbox, '刷新请求').click();
+    }
+    await inbox.getByText('暂无 Bot 请求。').waitFor();
+    assert.equal(answers.length, 3, reason);
   }
 }
 
@@ -406,18 +488,98 @@ async function assertOutboxWriteFailure(page, text) {
   await notice.waitFor({ state: 'hidden' });
 }
 
+async function createManagedBot(page, nav, name) {
+  await nav.getByRole('link', { name: 'Bot', exact: true }).click();
+  await page.getByRole('button', { name: '创建 Bot' }).click();
+  const dialog = page.getByRole('dialog', { name: '创建 Bot' });
+  await dialog.getByLabel('名称').fill(name);
+  await dialog.getByRole('button', { name: '创建', exact: true }).click();
+  await page.getByRole('link', { name: `打开 ${name} 的对话` }).click();
+  await page.getByText('还没有会话。').waitFor();
+}
+
+async function exerciseDelegationReports(page) {
+  await page.getByRole('navigation', { name: '工作导航' }).getByRole('link', { name: '任务', exact: true }).click();
+  const tasks = page.getByRole('region', { name: 'Bot 任务', exact: true });
+  for (const name of ['Research', 'Code']) {
+    const row = tasks.locator('.bot-task-row-button').filter({ hasText: name });
+    await row.click();
+    const detail = tasks.getByRole('article', { name: '任务详情' });
+    await detail.locator('.bot-task-detail-meta').filter({ hasText: name }).waitFor();
+    await detail.getByRole('link', { name: '打开关联对话' }).waitFor();
+    if (name === 'Code' || delegationAction === 'finish') {
+      await detail.getByRole('heading', { name: '工具回执' }).waitFor();
+      const report = detail.locator('section').filter({ hasText: 'Bot 报告' });
+      assert.ok((await report.locator('p').innerText()).length > 100);
+    } else {
+      await detail.getByText('结束原因').waitFor();
+      assert.equal(await detail.getByRole('heading', { name: 'Bot 报告' }).count(), 0);
+    }
+    await detail.getByRole('button', { name: '返回列表' }).click();
+    await row.waitFor();
+  }
+  assert.ok(managedResponses.filter(([path, status]) => path.endsWith('/delegated-tasks') && status === 200).length >= 2);
+  process.stdout.write('PASS managed desktop: delegation reports and scoped receipts\\n');
+}
+
+async function exerciseManagedActions(page) {
+  assert.match(startedOrigin, /^http:\/\/127\.0\.0\.1:\d{1,5}$/u);
+  const nav = page.getByRole('navigation', { name: '工作导航' });
+  await page.getByText('创建你的第一个 Bot').waitFor();
+  await createManagedBot(page, nav, '问答助手');
+  const send = async (index, text) => {
+    await page.getByRole('button', { name: '新建会话' }).click();
+    await page.waitForFunction(count => document.querySelectorAll('.omb-conversation-item').length === count, index);
+    await page.getByRole('heading', { name: '向 问答助手 说点什么' }).waitFor();
+    await page.getByLabel('消息内容').fill(text);
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await page.locator('.omb-message-row').filter({ hasText: text }).waitFor();
+  };
+  await send(1, 'Ask one question');
+  await nav.getByRole('link', { name: '待处理' }).click();
+  const inbox = page.getByRole('region', { name: 'Bot 待处理' });
+  const processButton = inbox.getByRole('button', { name: '处理', exact: true });
+  for (let i = 0; i < 12 && !await processButton.count(); i++) {
+    await inbox.getByRole('button', { name: '刷新请求' }).click();
+    await processButton.waitFor({ timeout: 400 }).catch(() => {});
+  }
+  try {
+    await processButton.click({ timeout: 3000 });
+    await inbox.getByLabel('回复 Bot').fill('SyntheticScope42', { timeout: 4000 });
+    await inbox.getByRole('button', { name: '提交答复' }).click();
+    await inbox.getByText('暂无 Bot 请求。').waitFor();
+    await inbox.locator('summary').click();
+    await inbox.getByText('已答复', { exact: true }).waitFor();
+    await inbox.getByRole('link', { name: '原对话' }).click();
+  } catch (error) {
+    throw new Error(`${error.message} · ${(await inbox.innerText()).slice(0, 350)}`);
+  }
+  const reply = page.locator('.omb-message-row').filter({ hasText: 'Verified answer from desktop' });
+  await reply.waitFor();
+  await send(2, 'Hold until interrupted');
+  const started = await fetch(startedOrigin, { redirect: 'error', signal: AbortSignal.timeout(15000) });
+  assert.equal(started.status, 204);
+  const stop = page.getByRole('button', { name: '停止此任务' });
+  const receipt = page.waitForResponse(response => response.url().endsWith('/stop'));
+  await stop.click();
+  const result = await receipt;
+  assert.ok(result.ok(), `stop returned ${result.status()}`);
+  assert.equal((await result.json()).client_message_id, managedAttempts[1].message.client_message_id);
+  await stop.waitFor({ state: 'hidden' });
+  await page.locator('.omb-conversation-item:not([aria-current])').click();
+  await reply.waitFor();
+  assert.equal(managedAttempts.length, 2);
+  assert.equal(managedResponses.filter(([path]) => path.endsWith('/responses')).length, 1);
+  assert.equal(managedResponses.filter(([path]) => path.endsWith('/stop')).length, 1);
+  process.stdout.write('PASS managed desktop: question, verified history, exact stop, prior conversation intact\n');
+}
+
 async function exerciseManagedBots(app, page) {
   const nav = page.getByRole('navigation', { name: '工作导航' });
   const messageRows = page.locator('.omb-message-row');
   await page.getByText('创建你的第一个 Bot').waitFor();
   for (const name of ['研究助手', '代码助手']) {
-    await nav.getByRole('link', { name: 'Bot', exact: true }).click();
-    await page.getByRole('button', { name: '创建 Bot' }).click();
-    const dialog = page.getByRole('dialog', { name: '创建 Bot' });
-    await dialog.getByLabel('名称').fill(name);
-    await dialog.getByRole('button', { name: '创建', exact: true }).click();
-    await page.getByRole('link', { name: `打开 ${name} 的对话` }).click();
-    await page.getByText('还没有会话。').waitFor();
+    await createManagedBot(page, nav, name);
     for (const index of [1, 2]) {
       await page.getByRole('button', { name: '新建会话' }).click();
       await page.waitForFunction(count => document.querySelectorAll('.omb-conversation-item').length === count, index);
@@ -541,9 +703,15 @@ async function main() {
     // Navigating earlier can interrupt the initial navigation at 0 × 0.
     await portalPage.waitForFunction(() => window.innerWidth > 0 && window.innerHeight > 0);
     await portalPage.getByRole('navigation', { name: '工作导航' }).waitFor();
+    if (delegationMode) {
+      await exerciseDelegationReports(portalPage);
+      return;
+    }
     if (managed) {
       assert.ok(managedResponses.some(([path, status]) => path === '/api/auth/client-login' && status === 200));
-      if (otherUser) {
+      if (process.argv[3] === 'actions') {
+        await exerciseManagedActions(portalPage);
+      } else if (otherUser) {
         await portalPage.getByText('创建你的第一个 Bot').waitFor();
         assert.equal(await portalPage.locator('.omb-conversation-item, .omb-message-row').count(), 0);
         process.stdout.write('PASS managed desktop: separate account with empty Bot list\n');
@@ -843,7 +1011,9 @@ async function main() {
     await inbox.getByLabel('回复 Bot').fill('仅整理本地项目文档');
     await inbox.getByRole('button', { name: '提交答复' }).click();
     await inbox.getByText('暂无 Bot 请求。').waitFor({ timeout: 8000 });
-    assert.deepEqual(answers, [{ behavior: 'answer', message: '仅整理本地项目文档' }]);
+    assert.deepEqual(answers, [{ id: question.request_id, revision: 'a'.repeat(64), behavior: 'answer', message: '仅整理本地项目文档' }]);
+    await exerciseDecisions(app, portalPage, inbox);
+    process.stdout.write('PASS decisions: shared approval claim, lost denial receipt, revalidated history, expiry, revocation, changed target\n');
     assert.equal(await nav.locator('.omb-nav-count').count(), 0);
     assert.equal(subscriptions.size, 0, 'leaving the workbench must release all event streams');
     assert.deepEqual(badCursors, [], 'each subscription must own its event cursor');
@@ -942,7 +1112,7 @@ async function main() {
     assert.deepEqual(badCursors, []);
     process.stdout.write('PASS actual Electron Portal: 13 layouts, 2 Bots × 2 conversations, scoped questions, shared task filter, error recovery, durable message retry, queue full, 503 recovery via event resync and ID conflict, Bot isolation, empty catalog, model switch/reload/refusal, routines/task projection, and notifications\n');
   } catch (error) {
-    if (managed) process.stderr.write(JSON.stringify(managedResponses.slice(-12).map(([path, status]) => [path.split('/')[2], status])) + '\n');
+    if (managed || delegationMode) process.stderr.write(JSON.stringify(managedResponses.slice(-12).map(([path, status]) => [path.split('/')[2], status])) + '\n');
     throw error;
   } finally {
     await app?.close().catch(() => {});

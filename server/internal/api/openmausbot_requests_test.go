@@ -29,6 +29,7 @@ type openMausBotRequestAPIServiceStub struct {
 	lastBot       string
 	lastThread    string
 	lastRequest   string
+	lastRevision  string
 	lastBehavior  string
 	lastMessage   string
 	lastClientID  string
@@ -42,10 +43,10 @@ func (s *openMausBotRequestAPIServiceStub) GetConversationRequest(_ context.Cont
 }
 
 func (s *openMausBotRequestAPIServiceStub) RespondConversationRequest(_ context.Context, principal identity.Principal,
-	botID, conversationID, requestID, behavior, message string) (app.OpenMausBotRequestActionResult, error) {
+	botID, conversationID, requestID, revision, behavior, message string) (app.OpenMausBotRequestActionResult, error) {
 	s.respondCalls++
 	s.lastOwner, s.lastBot, s.lastThread, s.lastRequest = principal.UserID, botID, conversationID, requestID
-	s.lastBehavior, s.lastMessage = behavior, message
+	s.lastRevision, s.lastBehavior, s.lastMessage = revision, behavior, message
 	return s.requestResult, s.requestErr
 }
 
@@ -100,11 +101,21 @@ func TestOpenMausBotRequestRoutesReturnSanitizedProjectionAndUnknownState(t *tes
 	if service.lastOwner != "u1234567" || service.lastBot != "bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || service.lastThread != "c1234567" || service.lastRequest != "request_12345678" {
 		t.Fatalf("request route scope = owner %q bot %q conversation %q request %q", service.lastOwner, service.lastBot, service.lastThread, service.lastRequest)
 	}
-	respond := serveOpenMausBotRequestJSON(router, http.MethodPost, requestPath+"/responses", `{"behavior":"allow"}`)
+	var detail openMausBotConversationRequestResponse
+	if err := json.Unmarshal(get.Body.Bytes(), &detail); err != nil || detail.Revision != service.requestValue.Revision(service.lastOwner) {
+		t.Fatalf("missing request revision: %v", err)
+	}
+	for _, invalid := range []string{`{"behavior":"allow"}`, `{"behavior":"allow","revision":"not-a-revision"}`} {
+		denied := serveOpenMausBotRequestJSON(router, http.MethodPost, requestPath+"/responses", invalid)
+		if denied.Code != http.StatusBadRequest || service.respondCalls != 0 {
+			t.Fatalf("invalid precondition: status=%d calls=%d", denied.Code, service.respondCalls)
+		}
+	}
+	respond := serveOpenMausBotRequestJSON(router, http.MethodPost, requestPath+"/responses", `{"behavior":"allow","revision":"`+detail.Revision+`"}`)
 	if respond.Code != http.StatusAccepted || !strings.Contains(respond.Body.String(), `"state":"unknown"`) || strings.Contains(respond.Body.String(), "completed") {
 		t.Fatalf("unknown response outcome = %d %s", respond.Code, respond.Body.String())
 	}
-	if service.lastBehavior != "allow" || service.lastMessage != "" || service.respondCalls != 1 {
+	if service.lastRevision != detail.Revision || service.lastBehavior != "allow" || service.lastMessage != "" || service.respondCalls != 1 {
 		t.Fatalf("response command = behavior %q message %q calls %d", service.lastBehavior, service.lastMessage, service.respondCalls)
 	}
 	stopPath := "/api/bots/bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/conversations/c1234567/stop"
@@ -126,7 +137,7 @@ func TestOpenMausBotRequestRoutesValidateInputAndAllowlistClientCredentials(t *t
 	if unknownProperty.Code != http.StatusBadRequest || service.respondCalls != 0 {
 		t.Fatalf("strict response body = %d calls=%d %s", unknownProperty.Code, service.respondCalls, unknownProperty.Body.String())
 	}
-	readOnly := serveOpenMausBotRequestJSON(router, http.MethodPost, base+"/responses", `{"behavior":"allow"}`)
+	readOnly := serveOpenMausBotRequestJSON(router, http.MethodPost, base+"/responses", `{"behavior":"allow","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)
 	if readOnly.Code != http.StatusConflict || service.respondCalls != 1 {
 		t.Fatalf("read-only response = %d calls=%d %s", readOnly.Code, service.respondCalls, readOnly.Body.String())
 	}

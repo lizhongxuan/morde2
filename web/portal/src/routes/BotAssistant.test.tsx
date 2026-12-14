@@ -82,6 +82,7 @@ const requestCardMessage = {
   card: { requestId: 'req_0001', requestType: 'permission', title: '执行命令', subtitle: '是否允许运行此命令？', options: ['Allow', 'Deny'], tool: 'terminal' },
 };
 const permissionRequest = {
+  revision: 'a'.repeat(64),
   bot_id: botA.id, conversation_id: conversationA.id, request_id: 'req_0001', message_id: requestCardMessage.id,
   kind: 'permission' as const, state: 'pending' as const, title: '执行命令', summary: '是否允许运行此命令？',
   options: ['Allow', 'Deny'], tool: 'terminal', answered: '', answered_text: '', read_only_reason: '',
@@ -967,7 +968,7 @@ describe('Morde Bot assistant', () => {
     expect(screen.getByRole('button', { name: '重新核对状态' })).toBeInTheDocument();
     expect(screen.queryByText(/审批已完成|任务已完成/u)).not.toBeInTheDocument();
     expect(vi.mocked(respondOpenMausBotConversationRequest).mock.calls[0]?.[0]).toEqual({
-      botID: botA.id, conversationID: conversationA.id, requestID: 'req_0001', behavior: 'allow',
+      botID: botA.id, conversationID: conversationA.id, requestID: 'req_0001', revision: permissionRequest.revision, behavior: 'allow',
     });
     await waitFor(() => expect(listOpenMausBotMessages).toHaveBeenCalledTimes(2));
   });
@@ -1061,6 +1062,7 @@ describe('Morde Bot assistant', () => {
     });
     vi.mocked(getOpenMausBotConversationRequest)
       .mockResolvedValueOnce({ ...permissionRequest, kind: 'question', options: [] })
+      .mockResolvedValueOnce({ ...permissionRequest, kind: 'question', options: [] })
       .mockResolvedValue({ ...permissionRequest, kind: 'question', state: 'settled', answered: 'answered', answered_text: '好的' });
     vi.mocked(respondOpenMausBotConversationRequest).mockResolvedValue({ request_id: 'req_0001', state: 'already_settled' });
     renderAssistant(`/assistant?bot=${botA.id}&conversation=${conversationA.id}&request=req_0001`);
@@ -1071,7 +1073,7 @@ describe('Morde Bot assistant', () => {
 
     await waitFor(() => expect(respondOpenMausBotConversationRequest).toHaveBeenCalledTimes(1));
     expect(vi.mocked(respondOpenMausBotConversationRequest).mock.calls[0]?.[0]).toEqual({
-      botID: botA.id, conversationID: conversationA.id, requestID: 'req_0001', behavior: 'answer', message: '按计划继续',
+      botID: botA.id, conversationID: conversationA.id, requestID: 'req_0001', revision: permissionRequest.revision, behavior: 'answer', message: '按计划继续',
     });
     expect(await screen.findByText('此请求已结束：已答复 · 好的')).toBeInTheDocument();
     expect(await screen.findByText('已从服务端核对请求结束状态。')).toBeInTheDocument();

@@ -1205,7 +1205,7 @@ func TestOpenMausBotMessagePageProjectsOptionCardsAndKeepsRequestStateAuthoritat
 	if err != nil || unsupported.State != OpenMausBotRequestReadOnly || unsupported.Kind != OpenMausBotRequestUnknown {
 		t.Fatalf("GET request did not keep special card read-only: %+v err=%v", unsupported, err)
 	}
-	if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "special_12345678", "allow", ""); domain.CodeOf(err) != domain.CodeConflict || len(runtime.respondCalls) != 0 {
+	if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "special_12345678", "", "allow", ""); domain.CodeOf(err) != domain.CodeConflict || len(runtime.respondCalls) != 0 {
 		t.Fatalf("special card response was not blocked before reaching upstream: calls=%d err=%v", len(runtime.respondCalls), err)
 	}
 	var generic map[string]json.RawMessage

@@ -310,6 +310,40 @@ type postgresSyntheticModel struct {
 	tools     chan int
 	ask       bool
 	afterExit chan struct{}
+	actions   *desktopActions
+}
+
+type desktopActions struct {
+	calls    atomic.Int32
+	started  chan struct{}
+	canceled chan struct{}
+}
+
+func (a *desktopActions) complete(ctx context.Context, request app.ModelRequest) (app.ModelResponse, error) {
+	usage := app.ModelUsage{Known: true, InputTokens: 3, OutputTokens: 4}
+	switch a.calls.Add(1) {
+	case 1:
+		return app.ModelResponse{ToolCalls: []app.ModelToolCall{{CallID: "synthetic-ask-1", Name: "ask_user",
+			Arguments: `{"questions":[{"question":"Which scope?"}]}`}}, StopReason: "tool_calls", Usage: usage}, nil
+	case 2:
+		for _, item := range request.Input {
+			if strings.Contains(item.Output, "SyntheticScope42") || strings.Contains(item.Text, "SyntheticScope42") {
+				return app.ModelResponse{Text: "Verified answer from desktop", StopReason: "stop", Usage: usage}, nil
+			}
+		}
+		return app.ModelResponse{}, errors.New("desktop answer missing from follow-up")
+	case 3:
+		close(a.started)
+		select {
+		case <-ctx.Done():
+			close(a.canceled)
+			return app.ModelResponse{}, ctx.Err()
+		case <-time.After(40 * time.Second):
+			return app.ModelResponse{}, errors.New("desktop stop timeout")
+		}
+	default:
+		return app.ModelResponse{}, errors.New("unexpected model call after desktop decision")
+	}
 }
 
 type diagnosticPostgresModelGateway struct {
@@ -334,6 +368,9 @@ func (m *postgresSyntheticModel) Complete(ctx context.Context, request app.Model
 		return app.ModelResponse{}, err
 	}
 	m.state <- state
+	if m.actions != nil {
+		return m.actions.complete(ctx, request)
+	}
 	if m.afterExit != nil {
 		var pending bool
 		if err := m.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM openmausbot_message_deliveries
@@ -462,8 +499,15 @@ func TestManagedOpenMausBotDesktopEndToEnd(t *testing.T) {
 	testManagedOpenMausBotPostgresModelGateway(t, managedBotScenario{desktop: true})
 }
 
+func TestManagedOpenMausBotDesktopActionsEndToEnd(t *testing.T) {
+	if os.Getenv("MORDE_OPENMAUSBOT_PC_E2E") != "1" {
+		t.Skip("set MORDE_OPENMAUSBOT_PC_E2E=1 to exercise desktop decisions")
+	}
+	testManagedOpenMausBotPostgresModelGateway(t, managedBotScenario{desktop: true, desktopActions: true, hasTools: true})
+}
+
 type managedBotScenario struct {
-	hasTools, legacyCatalog, revokeDuringTurn, apiRestartRecovery, desktop bool
+	hasTools, legacyCatalog, revokeDuringTurn, apiRestartRecovery, desktop, desktopActions bool
 }
 
 func testManagedOpenMausBotPostgresModelGateway(t *testing.T, scenario managedBotScenario) {
@@ -573,6 +617,9 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 	model := &postgresSyntheticModel{pool: pool, state: make(chan string, 8), tools: make(chan int, 8), ask: revokeDuringTurn}
 	if scenario.desktop {
 		model.afterExit = make(chan struct{})
+		if scenario.desktopActions {
+			model.actions = &desktopActions{started: make(chan struct{}), canceled: make(chan struct{})}
+		}
 	}
 	models, err := app.NewModelConnectionService(store, sealer, model, []string{"model.example"})
 	if err != nil {
@@ -653,6 +700,28 @@ VALUES ('p7654321',$1,'second synthetic','https://model.example/v1','synthetic-a
 		}
 		desktopAPI := managedDesktopAPI(t, ctx, store, deps)
 		defer desktopAPI.Close()
+		if scenario.desktopActions {
+			// Synchronize on the local test provider, never on a UI timer.
+			signal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case <-r.Context().Done():
+				case <-ctx.Done():
+				case <-model.actions.started:
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer signal.Close()
+			runDesktopMode(t, ctx, projectRoot, desktopAPI.URL, "actions", "MORDE_TEST_MODEL_STARTED="+signal.URL)
+			select {
+			case <-model.actions.canceled:
+			case <-time.After(10 * time.Second):
+				t.Fatal("desktop stop did not cancel the target model call")
+			}
+			if calls := model.actions.calls.Load(); calls != 3 {
+				t.Fatalf("expected three calls including a single answer and one cancellation, got %d", calls)
+			}
+			return
+		}
 		restart := func() string {
 			var botID, threadID string
 			if err := pool.QueryRow(ctx, `SELECT b.upstream_bot_id,c.upstream_thread_id
@@ -1171,6 +1240,17 @@ func managedDesktopAPI(t *testing.T, ctx context.Context, store *postgres.Store,
 	return httptest.NewServer(router)
 }
 
+func runDesktopMode(t *testing.T, ctx context.Context, projectRoot, origin, mode string, extra ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, "node", "scripts/smoke-portal-errors.cjs", "--managed-runtime", mode)
+	cmd.Dir = filepath.Join(projectRoot, "clients", "desktop", "harness", "desktop")
+	cmd.Env = append(append(os.Environ(), extra...), "MORDE_TEST_BOT_ORIGIN="+origin)
+	output, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(output, []byte("PASS managed desktop")) {
+		t.Fatalf("desktop flow %s failed (%v): %.1750s", mode, err, output)
+	}
+}
+
 // Use separate desktop profiles. Both accounts authenticate through client-login.
 // The model provider, cloud host and unrelated desktop peripherals stay local stubs.
 func runManagedDesktop(t *testing.T, ctx context.Context, projectRoot, origin string, pool *pgxpool.Pool, owner string, afterExit chan struct{}, restart func() string) {
@@ -1178,13 +1258,7 @@ func runManagedDesktop(t *testing.T, ctx context.Context, projectRoot, origin st
 	release := sync.OnceFunc(func() { close(afterExit) })
 	defer release()
 	for _, mode := range []string{"owner", "other", "reopen"} {
-		cmd := exec.CommandContext(ctx, "node", "scripts/smoke-portal-errors.cjs", "--managed-runtime", mode)
-		cmd.Dir = filepath.Join(projectRoot, "clients", "desktop", "harness", "desktop")
-		cmd.Env = append(os.Environ(), "MORDE_TEST_BOT_ORIGIN="+origin)
-		output, err := cmd.CombinedOutput()
-		if err != nil || !bytes.Contains(output, []byte("PASS managed desktop")) {
-			t.Fatalf("desktop flow %s failed (%v): %.1100s", mode, err, output)
-		}
+		runDesktopMode(t, ctx, projectRoot, origin, mode)
 		if mode == "owner" {
 			// The first Electron process has exited. The server must finish the
 			// accepted message without another client submitting it.

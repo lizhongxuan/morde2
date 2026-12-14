@@ -810,7 +810,7 @@ paths:
       tags: [Bot engine]
       operationId: respondOpenMausBotConversationRequest
       summary: Submit an allow, deny or free-text answer to a whitelisted request card
-      description: Morde re-reads the owner-scoped card before acting. Only basic permission cards accept allow or deny, and only basic free-text question cards accept answer. A 202 reports that the upstream action was submitted or its outcome is unknown; it does not report task completion. Refresh the transcript to reconcile unknown outcomes before trying again.
+      description: Send the revision returned by the request detail GET. Morde re-reads the card under the current account and rejects a missing or malformed revision (400) or a changed card (409). Allow and deny require a basic permission card with those two choices. Answer accepts free text for one supported question. A 202 describes submission only. Re-read the exact request to reconcile an unknown outcome without repeating the POST.
       security: [{ portalSession: [] }, { clientCredential: [] }]
       requestBody:
         required: true
@@ -14467,8 +14467,9 @@ components:
     OpenMausBotConversationRequest:
       type: object
       description: Sanitized Morde projection of an upstream request card; unsupported card protocols remain read-only.
-      required: [bot_id, conversation_id, request_id, message_id, kind, state, title, summary, options, tool, answered, answered_text, read_only_reason]
+      required: [revision, bot_id, conversation_id, request_id, message_id, kind, state, title, summary, options, tool, answered, answered_text, read_only_reason]
       properties:
+        revision: { type: string, pattern: '^[a-f0-9]{64}$', description: Exact account-bound request revision from the detail response }
         bot_id: { type: string, pattern: '^bot_[a-f0-9]{32}$' }
         conversation_id: { $ref: '#/components/schemas/ConversationId' }
         request_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
@@ -14487,8 +14488,9 @@ components:
       additionalProperties: false
     OpenMausBotRequestResponseRequest:
       type: object
-      required: [behavior]
+      required: [revision, behavior]
       properties:
+        revision: { type: string, pattern: '^[a-f0-9]{64}$', description: Exact account-bound request revision from the detail response }
         behavior: { type: string, enum: [allow, deny, answer] }
         message: { type: string, maxLength: 8000 }
       additionalProperties: false
@@ -14654,6 +14656,9 @@ components:
         updated_at: { type: string, format: date-time }
         thread_id: { type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
         conversation_id: { $ref: '#/components/schemas/ConversationId' }
+        main_bot_id: { type: string, pattern: '^bot_[a-f0-9]{32}$', description: 'Present together with main_conversation_id and delegation_id only for a handoff with an owner-mapped opener.' }
+        main_conversation_id: { $ref: '#/components/schemas/ConversationId' }
+        delegation_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
         routine_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
         routine_run_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
         waiting_on: { $ref: '#/components/schemas/OpenMausBotTaskFeedWaitingOn' }

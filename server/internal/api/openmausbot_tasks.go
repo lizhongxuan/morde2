@@ -78,20 +78,23 @@ type openMausBotTaskFeedWaitingOnResponse struct {
 }
 
 type openMausBotTaskFeedItemResponse struct {
-	ID             string                                `json:"id"`
-	Source         app.OpenMausBotTaskFeedSource         `json:"source"`
-	BotID          string                                `json:"bot_id"`
-	BotName        string                                `json:"bot_name"`
-	Title          string                                `json:"title"`
-	Status         string                                `json:"status"`
-	StatusDetail   string                                `json:"status_detail"`
-	UpdatedAt      *time.Time                            `json:"updated_at,omitempty"`
-	ThreadID       string                                `json:"thread_id,omitempty"`
-	ConversationID string                                `json:"conversation_id,omitempty"`
-	RoutineID      string                                `json:"routine_id,omitempty"`
-	RoutineRunID   string                                `json:"routine_run_id,omitempty"`
-	WaitingOn      *openMausBotTaskFeedWaitingOnResponse `json:"waiting_on,omitempty"`
-	Why            string                                `json:"why,omitempty"`
+	ID                 string                                `json:"id"`
+	Source             app.OpenMausBotTaskFeedSource         `json:"source"`
+	BotID              string                                `json:"bot_id"`
+	BotName            string                                `json:"bot_name"`
+	Title              string                                `json:"title"`
+	Status             string                                `json:"status"`
+	StatusDetail       string                                `json:"status_detail"`
+	UpdatedAt          *time.Time                            `json:"updated_at,omitempty"`
+	ThreadID           string                                `json:"thread_id,omitempty"`
+	ConversationID     string                                `json:"conversation_id,omitempty"`
+	MainBotID          string                                `json:"main_bot_id,omitempty"`
+	MainConversationID string                                `json:"main_conversation_id,omitempty"`
+	DelegationID       string                                `json:"delegation_id,omitempty"`
+	RoutineID          string                                `json:"routine_id,omitempty"`
+	RoutineRunID       string                                `json:"routine_run_id,omitempty"`
+	WaitingOn          *openMausBotTaskFeedWaitingOnResponse `json:"waiting_on,omitempty"`
+	Why                string                                `json:"why,omitempty"`
 }
 
 type openMausBotTaskFeedPageResponse struct {
@@ -172,7 +175,7 @@ func listOpenMausBotTaskFeed(service OpenMausBotTaskFeedService) gin.HandlerFunc
 			projected := openMausBotTaskFeedItemResponse{ID: item.ID, Source: item.Source, BotID: item.BotID, BotName: item.BotName,
 				Title: item.Title, Status: item.Status, StatusDetail: item.StatusDetail, UpdatedAt: item.UpdatedAt,
 				ThreadID: item.ThreadID, ConversationID: item.ConversationID, RoutineID: item.RoutineID, RoutineRunID: item.RoutineRunID,
-				Why: item.Why}
+				MainBotID: item.MainBotID, MainConversationID: item.MainConversationID, DelegationID: item.DelegationID, Why: item.Why}
 			if item.WaitingOn != nil {
 				projected.WaitingOn = &openMausBotTaskFeedWaitingOnResponse{Kind: item.WaitingOn.Kind, Name: item.WaitingOn.Name}
 			}
@@ -298,6 +301,12 @@ func validOpenMausBotTaskFeedResponseItem(item app.OpenMausBotTaskFeedItem) bool
 	}
 	if item.ConversationID != "" && !domain.ValidConversationID(item.ConversationID) {
 		return false
+	}
+	if item.MainBotID != "" || item.MainConversationID != "" || item.DelegationID != "" {
+		if item.Source != app.OpenMausBotTaskFeedHandoff || !domain.ValidBotProfileID(item.MainBotID) ||
+			!domain.ValidConversationID(item.MainConversationID) || !validOpenMausBotAPIRequestID(item.DelegationID) {
+			return false
+		}
 	}
 	if item.ThreadID != "" && !validOpenMausBotTaskFeedAPIThreadID(item.ThreadID) {
 		return false

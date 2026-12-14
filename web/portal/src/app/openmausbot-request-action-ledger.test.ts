@@ -5,7 +5,8 @@ import {
   type OpenMausBotRequestActionIdentity,
 } from './openmausbot-request-action-ledger';
 
-const identity: OpenMausBotRequestActionIdentity = {
+const identity: OpenMausBotRequestActionIdentity & { messageID: string } = {
+  messageID: 'message-1',
   scope: JSON.stringify(['https://morde.test', 'user-1']),
   botID: 'bot-1',
   conversationID: 'conversation-1',
@@ -40,6 +41,42 @@ describe('OpenMausBot request action ledger', () => {
     expect(await restartedClient.read(identity)).toMatchObject({ ...identity, state: 'unknown', updatedAt: 110 });
     expect(await restartedClient.read({ ...identity, scope: JSON.stringify(['https://morde.test', 'user-2']) })).toBeNull();
     expect(await restartedClient.read({ ...identity, requestID: 'request-2' })).toBeNull();
+  });
+
+  it('rejects a stale second window even after the first window cleared its settled lock', async () => {
+    const ledger = new IndexedDBOpenMausBotRequestActionLedger();
+    await ledger.begin(identity, 100);
+    await expect(ledger.resolve({ ...identity, messageID: 'different' })).rejects.toThrow();
+    expect(await ledger.read(identity)).not.toBeNull();
+    await ledger.resolve(identity);
+    expect(await ledger.read(identity)).toBeNull();
+    const peer = new IndexedDBOpenMausBotRequestActionLedger();
+    expect((await peer.begin(identity)).claimed).toBe(false);
+    expect(await peer.recent(identity.scope)).toEqual([{ ...identity, at: 100 }]);
+    expect(await peer.recent('another-user')).toEqual([]);
+  });
+
+  it('can release an unsent claim without creating a phantom decision', async () => {
+    const ledger = new IndexedDBOpenMausBotRequestActionLedger();
+    const claim = await ledger.begin(identity, 100);
+    await ledger.discardUnsent(claim.action);
+    expect(await ledger.recent(identity.scope)).toEqual([]);
+    expect((await ledger.begin(identity, 101)).claimed).toBe(true);
+    await ledger.discardUnsent(claim.action);
+    expect(await ledger.read(identity)).toMatchObject({ createdAt: 101 });
+    await ledger.setState(identity, 'unknown');
+    await ledger.discardUnsent({ ...claim.action, createdAt: 101 });
+    expect(await ledger.read(identity)).toMatchObject({ state: 'unknown' });
+  });
+
+  it('bounds history independently of unresolved locks', async () => {
+    const ledger = new IndexedDBOpenMausBotRequestActionLedger();
+    for (let i = 0; i < 23; i++) await ledger.begin({ ...identity, requestID: `request-${i}` }, i);
+    const rows = await ledger.recent(identity.scope);
+    expect(rows).toHaveLength(20);
+    expect(rows[0]?.at).toBe(22);
+    expect(rows.at(-1)?.at).toBe(3);
+    expect((await ledger.begin(identity)).claimed).toBe(false);
   });
 
   it('fails closed when IndexedDB is unavailable', async () => {

@@ -389,3 +389,6 @@
 .omb-request-actions button[aria-pressed=true] { background: #e8f2ff; color: #2454a4; }
 .morde-shell .morde-navigation .morde-nav-link { position: relative; }
 .omb-nav-count { position: absolute; top: 1px; right: 1px; min-width: 16px; padding: 0 3px; background: #b74e0c; color: white; border-radius: 10px; font-size: 10px; line-height: 16px; text-align: center; }
+
+.omb-recent { margin-top: 12px; border-top: 1px solid var(--line); }
+.omb-recent summary { width: fit-content; padding: 8px 0; color: #465f80; cursor: pointer; }

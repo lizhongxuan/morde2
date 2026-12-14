@@ -5,6 +5,7 @@ import { ApiError } from '../api/client';
 import { isTransientNetworkError } from '../api/errors';
 import {
   listOpenMausBotTasks,
+  listOpenMausBotDelegatedTasks,
   listOpenMausBots,
   openMausBotTaskFeedQueryKey,
   type OpenMausBotTask,
@@ -186,7 +187,46 @@ function TaskList(props: {
   </div>;
 }
 
-function TaskDetail(props: { item?: OpenMausBotTask; onBack?: () => void; historyWindowDays?: number }) {
+function DelegationReport({ userID, item, mainBot, conversation, delegation }: {
+  userID: string; item: OpenMausBotTask; mainBot: string; conversation: string; delegation: string;
+}) {
+  const query = useQuery({
+    queryKey: ['openmausbot-delegation', userID, mainBot, conversation, item.bot_id, delegation, item.status_detail],
+    queryFn: async () => {
+      const page = await listOpenMausBotDelegatedTasks({ botID: mainBot, conversationID: conversation });
+      if (page.main_bot_id !== mainBot || page.conversation_id !== conversation) return null;
+      const matches = page.items.filter((row) => row.delegation_id === delegation);
+      const row = matches[0];
+      if (matches.length !== 1 || !row || row.collaborator_bot_id !== item.bot_id || !row.details_available ||
+        !row.status_consistent || row.state !== item.status_detail) return null;
+      return row;
+    },
+    gcTime: 0, retry: false,
+    refetchInterval: (state) => item.status === 'running' && !state.state.error ? 10_000 : false,
+  });
+  if (query.isPending) return <p role="status" className="bot-task-detail-state">正在读取委派记录…</p>;
+  if (query.isError || !query.data) {
+    const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
+    return <div className="bot-task-feed-error" role="status">
+      <p>{denied ? '当前无法访问这条委派记录。' : '暂时无法确认这项委派的报告和回执。'}</p>
+      {!denied && <button type="button" className="button button-secondary button-small" disabled={query.isFetching}
+        onClick={() => void query.refetch()}>重新读取</button>}
+    </div>;
+  }
+  const { result_report: report, evidence, evidence_truncated: truncated, state } = query.data;
+  return <>
+    {state === 'done' && <section className="bot-task-detail-section">
+      <h3>Bot 报告</h3><p style={{ whiteSpace: 'pre-wrap' }}>{report.trim() || '未收到可展示的报告。'}</p>
+    </section>}
+    {(evidence.length > 0 || truncated) && <section className="bot-task-detail-section">
+      <h3>工具回执</h3>
+      {evidence.map((entry) => <p key={entry.message_id}>{entry.tool_name} · {entry.ok ? '成功' : '失败'}</p>)}
+      {truncated && <p>仅显示部分记录。</p>}
+    </section>}
+  </>;
+}
+
+function TaskDetail(props: { userID: string; item?: OpenMausBotTask; onBack?: () => void; historyWindowDays?: number }) {
   const item = props.item;
   if (!item) return <section className="bot-task-detail bot-task-detail-empty" aria-label="任务详情">
     <p>选择一项任务查看详情。</p>
@@ -194,8 +234,11 @@ function TaskDetail(props: { item?: OpenMausBotTask; onBack?: () => void; histor
   const detail = taskDetailLabel(item);
   const reasonHeading = item.status_detail === 'failed' || item.status_detail === 'cancelled' || item.status_detail === 'missed'
     ? '结束原因' : '任务说明';
-  const conversationLink = item.conversation_id
-    ? `/assistant?bot=${encodeURIComponent(item.bot_id)}&conversation=${encodeURIComponent(item.conversation_id)}`
+  const main = item.source === 'handoff' && item.main_bot_id && item.main_conversation_id && item.delegation_id
+    ? { mainBot: item.main_bot_id, conversation: item.main_conversation_id, delegation: item.delegation_id } : null;
+  const conversation = main?.conversation ?? item.conversation_id;
+  const conversationLink = conversation
+    ? `/assistant?bot=${encodeURIComponent(main?.mainBot ?? item.bot_id)}&conversation=${encodeURIComponent(conversation)}`
     : '';
 
   return <article className="bot-task-detail" aria-label="任务详情">
@@ -215,6 +258,7 @@ function TaskDetail(props: { item?: OpenMausBotTask; onBack?: () => void; histor
     {item.status === 'unknown' && <p className="bot-task-detail-caveat">当前没有可确认的执行结果，请稍后查看。</p>}
     {item.status === 'ended' && <p className="bot-task-detail-caveat">运行已结束，结果尚未核验。</p>}
     {item.source === 'routine_run' && props.historyWindowDays && <p className="bot-task-detail-caveat">计划运行记录仅覆盖最近 {props.historyWindowDays} 天。</p>}
+    {main && <DelegationReport userID={props.userID} item={item} {...main} />}
     {conversationLink && <Link className="button button-secondary button-small bot-task-conversation-link" to={conversationLink}>打开关联对话</Link>}
     {!conversationLink && <p className="bot-task-detail-caveat">没有可访问的关联对话。</p>}
   </article>;
@@ -295,7 +339,7 @@ export function OpenMausBotTaskFeed(props: { userID: string; variant: FeedVarian
       </button>}
     </div>}
     {selectedItem
-      ? <TaskDetail item={selectedItem} onBack={clearSelection} historyWindowDays={historyWindowDays} />
+      ? <TaskDetail userID={userID} item={selectedItem} onBack={clearSelection} historyWindowDays={historyWindowDays} />
       : <TaskList items={items} onSelect={selectTask} onLoadMore={loadMore} canLoadMore={!feedAccessDenied && Boolean(feed.hasNextPage)}
           loadingMore={feed.isFetchingNextPage} pending={feed.isPending} failed={feed.isError} truncated={!feedAccessDenied && isTruncated}
           retrying={retryingFeed} />}

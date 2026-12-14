@@ -118,20 +118,23 @@ const (
 )
 
 type OpenMausBotTaskFeedItem struct {
-	ID             string
-	Source         OpenMausBotTaskFeedSource
-	BotID          string
-	BotName        string
-	Title          string
-	Status         string
-	StatusDetail   string
-	UpdatedAt      *time.Time
-	ThreadID       string
-	ConversationID string
-	RoutineID      string
-	RoutineRunID   string
-	WaitingOn      *OpenMausBotTaskWaitingOn
-	Why            string
+	ID                 string
+	Source             OpenMausBotTaskFeedSource
+	BotID              string
+	BotName            string
+	Title              string
+	Status             string
+	StatusDetail       string
+	UpdatedAt          *time.Time
+	ThreadID           string
+	ConversationID     string
+	MainBotID          string
+	MainConversationID string
+	DelegationID       string
+	RoutineID          string
+	RoutineRunID       string
+	WaitingOn          *OpenMausBotTaskWaitingOn
+	Why                string
 }
 
 type OpenMausBotTaskFeedPage struct {
@@ -178,6 +181,66 @@ func (s *OpenMausBotService) ListTaskFeed(ctx context.Context, principal identit
 		return OpenMausBotTaskFeedPage{}, domain.NewError(domain.CodeHostNotReady, "OpenMausBot routine reads are unavailable")
 	}
 
+	// A child work thread belongs to the collaborator. Its opener, if still
+	// accessible, belongs to the main Bot and must be resolved independently.
+	// Cache each owner's thread map once for this snapshot, including filtered reads.
+	byBot := make(map[string]map[string]string)
+	conversationsFor := func(bot OpenMausBot) (map[string]string, error) {
+		if cached, ok := byBot[bot.ID]; ok {
+			return cached, nil
+		}
+		conversationIDs := make(map[string]string)
+		conversations, conversationErr := s.conversationStore.ListOpenMausBotConversations(ctx, principal.UserID, bot.ID)
+		if conversationErr != nil {
+			return nil, conversationErr
+		}
+		for _, conversation := range conversations {
+			if conversation.OwnerID != principal.UserID || conversation.BotID != bot.ID ||
+				conversation.State != OpenMausBotConversationActive || conversation.RuntimeID == "" {
+				continue
+			}
+			if existing, found := conversationIDs[conversation.RuntimeID]; found && existing != conversation.ID {
+				return nil, domain.NewError(domain.CodeConflict, "OpenMausBot conversation mapping is ambiguous")
+			}
+			conversationIDs[conversation.RuntimeID] = conversation.ID
+		}
+
+		byBot[bot.ID] = conversationIDs
+		return conversationIDs, nil
+	}
+	var owners map[string]OpenMausBot
+	resolveParent := func(task OpenMausBotRuntimeTask) (string, string, error) {
+		if task.OpenedByBotID == "" || task.OpenedByThreadID == "" {
+			return "", "", nil
+		}
+		if owners == nil {
+			mapped := bots
+			if botID != "" {
+				var err error
+				mapped, err = s.store.ListOpenMausBots(ctx, principal.UserID)
+				if err != nil {
+					return "", "", err
+				}
+			}
+			owners = make(map[string]OpenMausBot, len(mapped))
+			for _, candidate := range mapped {
+				if candidate.OwnerID != principal.UserID || candidate.State != OpenMausBotActive || candidate.RuntimeID == "" {
+					continue
+				}
+				if prior, ok := owners[candidate.RuntimeID]; ok && prior.ID != candidate.ID {
+					return "", "", domain.NewError(domain.CodeConflict, "OpenMausBot task owner is ambiguous")
+				}
+				owners[candidate.RuntimeID] = candidate
+			}
+		}
+		parent, found := owners[task.OpenedByBotID]
+		if !found {
+			return "", "", nil
+		}
+		threads, err := conversationsFor(parent)
+		return parent.ID, threads[task.OpenedByThreadID], err
+	}
+
 	asOf := time.Now().UTC()
 	cutoff := asOf.Add(-openMausBotTaskFeedHistoryWindow)
 	items := make([]OpenMausBotTaskFeedItem, 0)
@@ -197,20 +260,9 @@ func (s *OpenMausBotService) ListTaskFeed(ctx context.Context, principal identit
 		}
 		truncated = truncated || taskSnapshot.Truncated
 
-		conversationIDs := make(map[string]string)
-		conversations, conversationErr := s.conversationStore.ListOpenMausBotConversations(ctx, principal.UserID, bot.ID)
+		conversationIDs, conversationErr := conversationsFor(bot)
 		if conversationErr != nil {
 			return OpenMausBotTaskFeedPage{}, conversationErr
-		}
-		for _, conversation := range conversations {
-			if conversation.OwnerID != principal.UserID || conversation.BotID != bot.ID ||
-				conversation.State != OpenMausBotConversationActive || conversation.RuntimeID == "" {
-				continue
-			}
-			if existing, found := conversationIDs[conversation.RuntimeID]; found && existing != conversation.ID {
-				return OpenMausBotTaskFeedPage{}, domain.NewError(domain.CodeConflict, "OpenMausBot conversation mapping is ambiguous")
-			}
-			conversationIDs[conversation.RuntimeID] = conversation.ID
 		}
 
 		routineSnapshot, routineErr := routineRuntime.ListOpenMausBotRoutineSnapshot(ctx, principal.UserID, bot.RuntimeID)
@@ -335,7 +387,13 @@ func (s *OpenMausBotService) ListTaskFeed(ctx context.Context, principal identit
 				item.Title = "未命名任务"
 			}
 			if task.Handoff != nil {
-				item.ID = taskFeedItemID(bot.ID, string(source), task.Handoff.ID)
+				mainBotID, mainConversationID, err := resolveParent(task)
+				if err != nil {
+					return OpenMausBotTaskFeedPage{}, err
+				}
+				if mainConversationID != "" {
+					item.MainBotID, item.MainConversationID, item.DelegationID = mainBotID, mainConversationID, task.Handoff.ID
+				}
 			}
 			if _, duplicate := seenIDs[item.ID]; duplicate {
 				return OpenMausBotTaskFeedPage{}, domain.NewError(domain.CodeConflict, "OpenMausBot task feed identity is ambiguous")
@@ -498,7 +556,9 @@ func (s *OpenMausBotService) ListDelegatedTasks(ctx context.Context, principal i
 	if err != nil {
 		return OpenMausBotDelegatedTaskPage{}, err
 	}
-	if conversation.State != OpenMausBotConversationActive || conversation.RuntimeID == "" {
+	if parent.OwnerID != principal.UserID || parent.ID != botID || parent.RuntimeID == "" ||
+		conversation.OwnerID != principal.UserID || conversation.BotID != botID || conversation.ID != conversationID ||
+		conversation.State != OpenMausBotConversationActive || conversation.RuntimeID == "" {
 		return OpenMausBotDelegatedTaskPage{}, domain.NewError(domain.CodeConflict, "conversation is not active")
 	}
 	taskRuntime, taskOK := s.runtime.(OpenMausBotTaskRuntime)
@@ -586,7 +646,10 @@ func (s *OpenMausBotService) ListDelegatedTasks(ctx context.Context, principal i
 				}
 				messagePages[key] = childPage
 			}
-			item.ResultReport, item.Evidence, item.EvidenceTruncated = projectOpenMausBotTaskReceipts(childPage)
+			item.ResultReport, item.Evidence, item.EvidenceTruncated = projectOpenMausBotTaskReceipts(childPage, handoff.Handoff.ID)
+			if !item.StatusConsistent || item.State == OpenMausBotDelegationFailed {
+				item.ResultReport = ""
+			}
 		}
 		items = append(items, item)
 	}
@@ -680,17 +743,25 @@ func findOpenMausBotDelegatedChild(tasks []OpenMausBotRuntimeTask, parent openMa
 	return OpenMausBotRuntimeTask{}, false
 }
 
-func projectOpenMausBotTaskReceipts(page OpenMausBotRuntimeMessagePage) (string, []OpenMausBotTaskEvidence, bool) {
+func projectOpenMausBotTaskReceipts(page OpenMausBotRuntimeMessagePage, delegationID string) (string, []OpenMausBotTaskEvidence, bool) {
 	var report string
 	evidence := make([]OpenMausBotTaskEvidence, 0, openMausBotTaskEvidenceLimit)
 	truncated := page.HasMore
+	inScope := !page.HasMore
 	for _, message := range page.Items {
 		var row struct {
-			ID        string          `json:"id"`
-			Role      string          `json:"role"`
-			Kind      string          `json:"kind"`
-			Text      string          `json:"text"`
-			TurnID    string          `json:"turnId"`
+			ID            string          `json:"id"`
+			Role          string          `json:"role"`
+			Kind          string          `json:"kind"`
+			Text          string          `json:"text"`
+			TurnID        string          `json:"turnId"`
+			TurnTerminal  bool            `json:"turnTerminal"`
+			TurnSucceeded *bool           `json:"turnSucceeded"`
+			From          json.RawMessage `json:"from"`
+			RoomRequest   *struct {
+				ID    string `json:"id"`
+				Phase string `json:"phase"`
+			} `json:"roomRequest"`
 			ThreadRef json.RawMessage `json:"threadRef"`
 			Handoff   json.RawMessage `json:"handoff"`
 			Tool      *struct {
@@ -701,7 +772,19 @@ func projectOpenMausBotTaskReceipts(page OpenMausBotRuntimeMessagePage) (string,
 		if json.Unmarshal(message.Payload, &row) != nil || row.Role != "bot" {
 			continue
 		}
-		if row.Kind == "text" && strings.TrimSpace(row.Text) != "" {
+		// OpenMausBot may reuse a work thread. Start a new evidence window
+		// at each assignment and never present the opener's text as a reply.
+		if row.RoomRequest != nil && row.RoomRequest.Phase == "request" {
+			report, evidence = "", evidence[:0]
+			inScope = row.RoomRequest.ID == delegationID
+			truncated = false
+			continue
+		}
+		if !inScope || len(row.From) != 0 || row.RoomRequest != nil {
+			continue
+		}
+		if row.Kind == "text" && strings.TrimSpace(row.Text) != "" &&
+			(row.TurnID == "" || row.TurnTerminal) && (row.TurnSucceeded == nil || *row.TurnSucceeded) {
 			// This is a Bot-written report, never proof that the work completed.
 			report = boundedOpenMausBotTaskText(row.Text, openMausBotTaskReportMaxRunes)
 		}

@@ -208,12 +208,51 @@ func TestOpenMausBotRequestProjectionAllowsOnlyBasicPermissionAndQuestionCards(t
 	}
 }
 
+func TestOpenMausBotRequestQuestionProtocol(t *testing.T) {
+	for _, sample := range []struct {
+		name, form, held string
+		supported        bool
+	}{
+		{"custom", `{"version":1,"questions":[{"question":"Choose","options":[{"label":"A","description":"First"}]}]}`, "false", true},
+		{"fixed", `{"version":1,"questions":[{"question":"Choose","options":[],"custom":false}]}`, "false", false},
+		{"multiple", `{"version":1,"questions":[{"question":"Choose","options":[],"multiSelect":true}]}`, "false", false},
+		{"batch", `{"version":1,"questions":[{"question":"A","options":[]},{"question":"B","options":[]}]}`, "false", false},
+		{"future", `{"version":2,"questions":[{"question":"Choose","options":[]}]}`, "false", false},
+		{"held", `{"version":1,"questions":[{"question":"Choose","options":[]}]}`, "true", false},
+		{"invalid", `{"version":1,"questions":[{"question":"Choose","options":[]}]}`, "null", false},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			raw := `{"id":"message_12345678","role":"bot","kind":"options","card":{"title":"Question","requestId":"request_12345678",` +
+				`"requestType":"question","held":` + sample.held + `,"questionRequest":` + sample.form + `}}`
+			card, ok, err := projectOpenMausBotRequest(json.RawMessage(raw), "bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "c1234567")
+			if err != nil || !ok || (card.State == OpenMausBotRequestPending) != sample.supported {
+				t.Fatalf("invalid question state: %+v %v", card, err)
+			}
+			if sample.supported && (card.Summary != "Choose\nA · First" || len(card.Options) != 1 || card.Options[0] != "A") {
+				t.Fatalf("lost question details: %+v", card)
+			}
+		})
+	}
+}
+
 func TestOpenMausBotRequestResponseScopesAndReconcilesUnknownOutcome(t *testing.T) {
 	service, _, runtime, botID, conversationID := newOpenMausBotRequestServiceForTest(t)
 	addOpenMausBotRequestCard(t, runtime, map[string]any{"requestId": "request_12345678", "requestType": "permission", "title": "Run?", "subtitle": "git status", "options": []string{"Allow", "Deny"}, "tool": "Bash"})
 	principal := openMausBotTestPrincipal("u1234567")
 	runtime.respondUnknown = true
-	result, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "request_12345678", "allow", "")
+	card, err := service.GetConversationRequest(context.Background(), principal, botID, conversationID, "request_12345678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := card
+	changed.Summary = "different target"
+	for _, stale := range []string{"", changed.Revision(principal.UserID), card.Revision("u7654321")} {
+		if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID,
+			card.RequestID, stale, "allow", ""); domain.CodeOf(err) != domain.CodeConflict || len(runtime.respondCalls) != 0 {
+			t.Fatalf("stale approval reached runtime or returned wrong error: %v", err)
+		}
+	}
+	result, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "request_12345678", card.Revision(principal.UserID), "allow", "")
 	if err != nil || result.State != "unknown" || len(runtime.respondCalls) != 1 {
 		t.Fatalf("unknown response = %+v calls=%d err=%v", result, len(runtime.respondCalls), err)
 	}
@@ -222,7 +261,7 @@ func TestOpenMausBotRequestResponseScopesAndReconcilesUnknownOutcome(t *testing.
 		t.Fatalf("runtime response call = %+v", call)
 	}
 	if _, err := service.RespondConversationRequest(context.Background(), openMausBotTestPrincipal("u7654321"), botID,
-		conversationID, "request_12345678", "allow", ""); domain.CodeOf(err) != domain.CodeNotFound {
+		conversationID, "request_12345678", card.Revision(principal.UserID), "allow", ""); domain.CodeOf(err) != domain.CodeNotFound {
 		t.Fatalf("cross-owner response error = %v", err)
 	}
 	if len(runtime.respondCalls) != 1 {
@@ -234,11 +273,11 @@ func TestOpenMausBotRequestResponseRejectsUnsupportedAndSettledCards(t *testing.
 	service, _, runtime, botID, conversationID := newOpenMausBotRequestServiceForTest(t)
 	principal := openMausBotTestPrincipal("u1234567")
 	addOpenMausBotRequestCard(t, runtime, map[string]any{"requestId": "special_12345678", "requestType": "permission", "title": "Install?", "subtitle": "Install an extension", "tool": "extension", "routineRequest": map[string]any{"id": "r1"}})
-	if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "special_12345678", "allow", ""); domain.CodeOf(err) != domain.CodeConflict {
+	if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "special_12345678", "", "allow", ""); domain.CodeOf(err) != domain.CodeConflict {
 		t.Fatalf("special request response error = %v", err)
 	}
 	addOpenMausBotRequestCard(t, runtime, map[string]any{"requestId": "settled_12345678", "requestType": "permission", "title": "Run?", "subtitle": "git status", "tool": "Bash", "answered": "allow"})
-	if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "settled_12345678", "deny", ""); domain.CodeOf(err) != domain.CodeConflict {
+	if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "settled_12345678", "", "deny", ""); domain.CodeOf(err) != domain.CodeConflict {
 		t.Fatalf("settled request response error = %v", err)
 	}
 	if len(runtime.respondCalls) != 0 {
@@ -251,11 +290,15 @@ func TestOpenMausBotQuestionAnswerAndUnknownActionOutcome(t *testing.T) {
 	addOpenMausBotRequestCard(t, runtime, map[string]any{"requestId": "question_12345678", "requestType": "question", "title": "Which branch?", "subtitle": "Pick a branch"})
 	principal := openMausBotTestPrincipal("u1234567")
 	runtime.respondErr = &OpenMausBotUnknownActionOutcomeError{Err: errors.New("connection reset")}
-	result, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "question_12345678", "answer", "  release  ")
+	card, err := service.GetConversationRequest(context.Background(), principal, botID, conversationID, "question_12345678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "question_12345678", card.Revision(principal.UserID), "answer", "  release  ")
 	if err != nil || result.State != "unknown" || len(runtime.respondCalls) != 1 || runtime.respondCalls[0].Message != "release" {
 		t.Fatalf("question answer result=%+v calls=%+v err=%v", result, runtime.respondCalls, err)
 	}
-	if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "question_12345678", "allow", ""); domain.CodeOf(err) != domain.CodeInvalidArgument {
+	if _, err := service.RespondConversationRequest(context.Background(), principal, botID, conversationID, "question_12345678", card.Revision(principal.UserID), "allow", ""); domain.CodeOf(err) != domain.CodeInvalidArgument {
 		t.Fatalf("invalid question behavior error = %v", err)
 	}
 }

@@ -7,12 +7,31 @@ vi.mock('../api/client', async (importOriginal) => {
 
 import { ApiError, requestFetch } from '../api/client';
 import { createOpenMausBotRoutine, isOpenMausBotQueueFullError, listOpenMausBotTasks, listOpenMausBots,
-  runOpenMausBotRoutine, setOpenMausBotRoutineEnabled, updateOpenMausBotModel } from './openmausbot-api';
+  respondOpenMausBotConversationRequest, stopOpenMausBotMessage, runOpenMausBotRoutine, setOpenMausBotRoutineEnabled, updateOpenMausBotModel } from './openmausbot-api';
 
 const botID = 'bot_0123456789abcdef0123456789abcdef';
 
 beforeEach(() => vi.mocked(requestFetch).mockReset());
 afterEach(() => vi.clearAllMocks());
+
+describe('OpenMausBot action receipts', () => {
+  const target = { botID, conversationID: 'c1234567' };
+
+  it('binds the POST to the reviewed revision and rejects a receipt for another request', async () => {
+    vi.mocked(requestFetch).mockResolvedValueOnce(Response.json({ state: 'submitted', request_id: 'other-request' }));
+    const revision = 'a'.repeat(64);
+    await expect(respondOpenMausBotConversationRequest({
+      ...target, requestID: 'request_1234', revision, behavior: 'deny',
+    })).rejects.toMatchObject({ status: 502 });
+    expect(requestFetch).toHaveBeenCalledWith(`/api/bots/${botID}/conversations/c1234567/requests/request_1234/responses`,
+      { method: 'POST', body: JSON.stringify({ revision, behavior: 'deny' }) });
+  });
+
+  it('cannot confirm a stop without the exact client message identity', async () => {
+    vi.mocked(requestFetch).mockResolvedValueOnce(Response.json({ state: 'stop_requested' }));
+    await expect(stopOpenMausBotMessage({ ...target, clientMessageID: 'message_1234' })).rejects.toMatchObject({ status: 502 });
+  });
+});
 
 describe('OpenMausBot message queue errors', () => {
   it('recognizes only the stable queue_full 409 code', () => {

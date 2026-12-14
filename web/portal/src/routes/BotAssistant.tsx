@@ -221,17 +221,22 @@ function StopOpenMausBotMessage(props: { userID: string; botID: string; conversa
   const [actionLocked, setActionLocked] = useState(false);
   const mutation = useMutation({
     mutationFn: stopOpenMausBotMessage,
+    retry: false,
+    networkMode: 'always',
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: messageQueryKey(props.userID, props.botID, props.conversationID) }),
+      client.invalidateQueries({ queryKey: ['openmausbot-pending', props.userID] }),
+      client.invalidateQueries({ queryKey: ['openmausbot-task-feed', props.userID] }),
+    ]),
     onSuccess: async (receipt) => {
       setActionLocked(true);
       setMessage(receipt.state === 'unknown' ? '停止结果待核对，正在刷新会话。'
         : receipt.state === 'already_stopped' ? '上游已确认该任务停止，正在同步会话。'
           : '已请求停止，正在等待上游状态确认。');
-      await client.invalidateQueries({ queryKey: messageQueryKey(props.userID, props.botID, props.conversationID) });
     },
     onError: async () => {
       setActionLocked(true);
       setMessage('停止结果暂不确定，正在重新读取会话。');
-      await client.invalidateQueries({ queryKey: messageQueryKey(props.userID, props.botID, props.conversationID) });
     },
   });
   return <div className="omb-stop-action">
@@ -1198,7 +1203,7 @@ export function BotAssistant() {
                 <small>置顶与归档仅影响本机列表</small>
               </div>
             </details>}
-          {activeClientMessageID && !activeMessageVisible && botID && conversationID && <StopOpenMausBotMessage userID={userID} botID={botID}
+          {activeClientMessageID && !activeMessageVisible && botID && conversationID && <StopOpenMausBotMessage key={JSON.stringify([userID, botID, conversationID, activeClientMessageID])} userID={userID} botID={botID}
             conversationID={conversationID} clientMessageID={activeClientMessageID} />}
         </div>
       </header>

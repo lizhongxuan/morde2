@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,11 +15,12 @@ import (
 
 type OpenMausBotConversationRequestService interface {
 	GetConversationRequest(context.Context, identity.Principal, string, string, string) (app.OpenMausBotConversationRequest, error)
-	RespondConversationRequest(context.Context, identity.Principal, string, string, string, string, string) (app.OpenMausBotRequestActionResult, error)
+	RespondConversationRequest(context.Context, identity.Principal, string, string, string, string, string, string) (app.OpenMausBotRequestActionResult, error)
 	StopConversationMessage(context.Context, identity.Principal, string, string, string) (app.OpenMausBotRequestActionResult, error)
 }
 
 type openMausBotConversationRequestResponse struct {
+	Revision       string                      `json:"revision"`
 	BotID          string                      `json:"bot_id"`
 	ConversationID string                      `json:"conversation_id"`
 	RequestID      string                      `json:"request_id"`
@@ -81,12 +84,15 @@ func getOpenMausBotConversationRequest(service OpenMausBotConversationRequestSer
 			return
 		}
 		c.Header("Cache-Control", "private, no-store")
-		c.JSON(http.StatusOK, toOpenMausBotConversationRequestResponse(value))
+		body := toOpenMausBotConversationRequestResponse(value)
+		body.Revision = value.Revision(principal.UserID)
+		c.JSON(http.StatusOK, body)
 	})
 }
 
 func respondOpenMausBotConversationRequest(service OpenMausBotConversationRequestService) gin.HandlerFunc {
 	type request struct {
+		Revision string `json:"revision"`
 		Behavior string `json:"behavior"`
 		Message  string `json:"message"`
 	}
@@ -99,8 +105,12 @@ func respondOpenMausBotConversationRequest(service OpenMausBotConversationReques
 		if !decodeStrictTaskJSON(c, &body) {
 			return
 		}
+		if _, err := hex.DecodeString(body.Revision); err != nil || len(body.Revision) != 64 || strings.ToLower(body.Revision) != body.Revision {
+			writeError(c, domain.InvalidArgument("revision", "refresh the request before responding"))
+			return
+		}
 		value, err := service.RespondConversationRequest(c.Request.Context(), principal, botID, conversationID,
-			requestID, body.Behavior, body.Message)
+			requestID, body.Revision, body.Behavior, body.Message)
 		if err != nil {
 			writeError(c, err)
 			return
