@@ -428,6 +428,9 @@ func (m *OpenMausBotManager) StreamOpenMausBotEvents(ctx context.Context, ownerI
 	request.Header.Set("Accept", "text/event-stream")
 	transport := &http.Transport{Proxy: nil, ResponseHeaderTimeout: 10 * time.Second, IdleConnTimeout: 30 * time.Second}
 	client := &http.Client{Transport: transport, CheckRedirect: rejectOpenMausBotRedirects}
+	if m.launcher != "" {
+		client.Transport = openMausBotPeerTransport{headerTimeout: 10 * time.Second}
+	}
 	defer transport.CloseIdleConnections()
 	response, err := client.Do(request)
 	if err != nil {

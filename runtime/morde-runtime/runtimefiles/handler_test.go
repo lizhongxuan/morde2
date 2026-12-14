@@ -742,13 +742,21 @@ func openTestWorkspace(t *testing.T) *Workspace {
 
 func openAIFileManager(t *testing.T, workspace *Workspace) (*runtimecore.Manager, contract.HostFence, string, string) {
 	t.Helper()
+	return openFileManagerWithAuthority(t, workspace, nil)
+}
+func openFileManagerWithAuthority(t *testing.T, workspace *Workspace, authority runtimecore.BotAuthority) (*runtimecore.Manager, contract.HostFence, string, string) {
+	t.Helper()
 	storeDir := t.TempDir()
 	if err := os.Chmod(storeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	handlers := workspace.Handlers()
+	if authority != nil {
+		handlers = []runtimecore.ActionHandler{workspace.BotArtifactHandler()}
+	}
 	manager, err := runtimecore.Open(runtimecore.Options{
 		StoreDir: storeDir, ExpectedOwnerUID: uint32(os.Geteuid()), HostID: "habc1234", Generation: 1,
-		Handlers: workspace.Handlers(), TaskWorkspaceViews: workspace,
+		Handlers: handlers, BotAuthority: authority, TaskWorkspaceViews: workspace,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -787,7 +795,7 @@ func openAIFileManager(t *testing.T, workspace *Workspace) (*runtimecore.Manager
 		t.Fatalf("register Task Workspace view: %v", err)
 	}
 	if _, err := manager.SetTaskLease("qabc1234", contract.SetTaskLeaseRequest{
-		ProtocolVersion: contract.ProtocolVersion, HostFence: fence, LeaseVersion: 1, ExpiresAt: time.Now().UTC().Add(20 * time.Second),
+		ProtocolVersion: contract.ProtocolVersion, HostFence: fence, LeaseVersion: 1, WorkspaceTask: authority != nil, ExpiresAt: time.Now().UTC().Add(20 * time.Second),
 	}); err != nil {
 		t.Fatal(err)
 	}

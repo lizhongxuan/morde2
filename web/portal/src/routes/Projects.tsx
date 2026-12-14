@@ -27,6 +27,7 @@ import { AssistantVoiceInput } from '../components/AssistantVoiceInput';
 import { projectApi } from '../app/project-api';
 import type { CreateProjectWorkItemRequest, Project, ProjectConversation, ProjectConversationMessage, ProjectInvitation, ProjectMember, ProjectResource, ProjectRole, ProjectWorkItem, ProjectWorkItemCategory } from '../app/project-api';
 import { FloatingError, FloatingNotice } from '../components/FloatingError';
+import { ProjectBotSpace } from './ProjectBotSpace';
 import './MessageVariants.css';
 import './Projects.css';
 
@@ -1510,6 +1511,11 @@ function UserProjects() {
           }}><MordeIcon name="plus" />新建对话</button>}
         </header>
         {projectTaskMock && <FloatingNotice className="notice-warning" data-notice-label="演示模式">本机 MSW 只模拟消息接收；不会预留预算、调用模型或读取、写入文件。</FloatingNotice>}
+        {!projectBotConversationEnabled && !projectTaskMock && projectTaskCapabilitiesQuery.isSuccess && !projectTaskCapabilitiesQuery.isFetching &&
+          projectTaskCapabilitiesQuery.data.service_instance_id && projectQuery.isSuccess && project.id === projectID &&
+          membersQuery.isSuccess && currentMember && user && budgetQuery.isSuccess &&
+          <ProjectBotSpace projectID={projectID} actorID={user.id} member={currentMember}
+            serviceID={projectTaskCapabilitiesQuery.data.service_instance_id} budgetVersion={budgetQuery.data.version ?? 0} />}
         {!projectBotConversationEnabled && <FloatingNotice className="notice-warning" data-notice-label="项目 Bot 对话只读">
           {projectBotConversationReadOnlyReason}{projectTaskCapabilitiesQuery.isError && <button type="button" className="button button-small button-secondary" onClick={() => void projectTaskCapabilitiesQuery.refetch()}>重新核对能力</button>}
         </FloatingNotice>}
@@ -1772,12 +1778,12 @@ function UserProjects() {
                         ? <p>本项目暂无你可以使用的就绪资源。</p>
                         : selectedTaskHost && !taskWorkspaces.length && <p>所选电脑上没有已就绪的项目工作区。</p>}
                 </details>
-                <div className="project-actions project-composer-actions">
+                {canExecuteProjectBotConversation && <div className="project-actions project-composer-actions">
                   <AssistantVoiceInput key={draftKey} onTranscript={(transcript) => updateProjectDraft(({ content }) => ({ content: content.trim()
                     ? `${content.trimEnd()} ${transcript}` : transcript }))} disabled={!projectBotConversationEnabled || Boolean(pendingAction)} />
                   <button type="submit" className="button button-primary" title={!projectBotConversationEnabled ? projectBotConversationReadOnlyReason : undefined}
                     disabled={!projectBotConversationEnabled || !projectPrompt.trim()}>发送消息<MordeIcon name="forward" /></button>
-                </div>
+                </div>}
                 {invalidTaskTargetSelection && <p className="form-error" role="status">所选资源的状态待核对。处理消息时会重新检查资源权限和状态。</p>}
                 {visibleProjectMessageReceipt && <p role="status" className="project-message-receipt">消息已发送。</p>}
               </form>}

@@ -80,6 +80,7 @@ type chatContentBlock struct {
 func (h *api) registerModelGateway(group *gin.RouterGroup) {
 	group.POST("/model/v1/chat/completions", h.chatCompletion)
 	group.POST(routineAuthorizationPath, h.authorizeRoutine)
+	group.POST(modelRenewalPath, h.renewModelCapability)
 	group.POST(coordinationAuthorizationPath, h.authorizeCoordination)
 	group.GET("/model/v1/resource-tools", h.openMausBotResourceTools)
 	group.POST("/model/v1/resource-tools/execute", h.openMausBotResourceToolExecute)

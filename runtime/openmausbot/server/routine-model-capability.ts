@@ -1,5 +1,6 @@
 import { isLoopback } from "./provider-key-check.ts";
 
+import { currentMordeBridgeToken } from "./morde-bridge-rotation.ts";
 import { validMordeModelCapability } from "./morde-model-capability.ts";
 
 export const ROUTINE_MODEL_CAPABILITY_UNAVAILABLE = "This planned run could not start because Morde could not authorize its model request. Check the Morde connection and try again.";
@@ -53,7 +54,7 @@ export async function requestRoutineModelCapability(
 ): Promise<string> {
   const env = options.env ?? process.env;
   const ownerId = env.OMB_MORDE_OWNER_ID?.trim();
-  const bridgeToken = env.OMB_MORDE_BRIDGE_TOKEN?.trim();
+  const bridgeToken = currentMordeBridgeToken(env)?.trim();
   if (!ownerId || !OWNER_ID.test(ownerId) || !bridgeToken || bridgeToken.length > 8_192 || !IDENTIFIER.test(scope.botId) ||
     !IDENTIFIER.test(scope.routineId) || !IDENTIFIER.test(scope.runId) || !IDENTIFIER.test(scope.threadId)) {
     throw new RoutineModelCapabilityUnavailableError();

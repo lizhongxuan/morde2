@@ -408,7 +408,7 @@ func validOpenMausBotResourceToolCallID(value string) bool {
 }
 
 func validOpenMausBotResourceFence(value AgentHostFence) bool {
-	return value.RuntimeGeneration > 0 && domain.ValidServiceInstanceID(value.RuntimeInstanceID) && value.ControlVersion >= 0 && value.AIAllowed
+	return value.RuntimeGeneration > 0 && domain.ValidHostRuntimeInstanceID(value.RuntimeInstanceID) && value.ControlVersion >= 0 && value.AIAllowed
 }
 
 func validOpenMausBotResourceSnapshot(value OpenMausBotResourceWorkspaceSnapshot) bool {

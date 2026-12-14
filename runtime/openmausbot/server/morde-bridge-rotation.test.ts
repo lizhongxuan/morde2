@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
-import { createMordeBridgeRotation } from "./morde-bridge-rotation.ts";
+import { createMordeBridgeRotation, currentMordeBridgeToken } from "./morde-bridge-rotation.ts";
 
 test("only a committed owner-bound rotation changes managed request and routine credentials", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "morde-rotation-")));
@@ -32,6 +32,13 @@ test("only a committed owner-bound rotation changes managed request and routine 
     }
     prepare(first);
     renameSync(journal, state);
+    const managed: NodeJS.ProcessEnv = { ...env, OMB_MORDE_BRIDGE_DIGEST: createHash("sha256").update(first).digest("hex") };
+    delete managed.OMB_MORDE_BRIDGE_TOKEN;
+    expect(() => createMordeBridgeRotation({ ...managed, OMB_MORDE_BRIDGE_DIGEST: "0".repeat(64) })).toThrow();
+    const privateBridge = createMordeBridgeRotation(managed);
+    expect(currentMordeBridgeToken(managed)).toBe(first);
+    expect(currentMordeBridgeToken({ ...managed })).toBeUndefined();
+    expect(JSON.stringify(managed)).not.toContain(first);
     bridge = createMordeBridgeRotation(env);
     prepare(second);
     marker("data", second);
@@ -41,6 +48,10 @@ test("only a committed owner-bound rotation changes managed request and routine 
     renameSync(journal, state);
     expect(bridge?.current()).toBe(second);
     expect(env.OMB_MORDE_BRIDGE_TOKEN).toBe(second);
+    expect(currentMordeBridgeToken(managed)).toBe(second);
+    expect(JSON.stringify(managed)).not.toContain(second);
+    privateBridge?.close();
+    expect(currentMordeBridgeToken(managed)).toBeUndefined();
     prepare(first);
     marker("data", first);
     renameSync(journal, state);

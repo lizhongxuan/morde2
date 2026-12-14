@@ -232,7 +232,16 @@ func TestOpenMausBotInstanceRotatesOnColdRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.Header.Set(OpenMausBotCapabilityHeader, first.Capability)
-	response, err := manager.client.Do(request)
+	if response, err := manager.client.Do(request); !errors.Is(err, errUnverifiedBotPeer) {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+		t.Fatalf("manager did not reject a stale generation during authentication: %v", err)
+	}
+	// Exercise the runtime's own rejection independently of the manager.
+	direct := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: rejectOpenMausBotRedirects}
+	defer direct.CloseIdleConnections()
+	response, err := direct.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}

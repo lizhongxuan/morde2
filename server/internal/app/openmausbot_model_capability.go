@@ -22,6 +22,7 @@ const (
 // personal Bot send. It is not a user session or client credential.
 type OpenMausBotModelCapability struct {
 	TurnID                string
+	RenewalGeneration     int64
 	OwnerID               string
 	BotID                 string
 	RuntimeBotID          string

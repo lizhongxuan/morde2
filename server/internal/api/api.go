@@ -84,6 +84,7 @@ type Deps struct {
 	ConversationAutoRoutingReady bool
 	RuntimeOperationLedger       app.RuntimeOperationLedgerService
 	Projects                     projectRoutesService
+	OpenMausBotProjects          OpenMausBotProjectReader
 	ProjectContent               projectContentRoutesService
 	ModelConnections             ModelConnectionManager
 	MCPConnectors                MCPConnectorManager
@@ -253,6 +254,7 @@ func New(deps Deps, options Options) (*gin.Engine, error) {
 	}
 	registerCodexRoutes(group, deps.Codex)
 	RegisterProjectRoutes(group, deps.Projects)
+	RegisterOpenMausBotProjectRoutes(group, deps.OpenMausBotProjects)
 	RegisterProjectHostUsageRoutes(group, deps.HostUsage)
 	RegisterProjectConversationRoutes(group, deps.ProjectConversations)
 	RegisterProjectConversationAttachmentRoutes(group, deps.ProjectConversationAttachments)
@@ -407,7 +409,8 @@ func (h *api) authenticate(c *gin.Context) {
 		c.Next()
 		return
 	}
-	if !foundCookie && authorization == "" && (c.FullPath() == "/api"+routineAuthorizationPath || c.FullPath() == "/api"+coordinationAuthorizationPath) &&
+	if !foundCookie && authorization == "" && (c.FullPath() == "/api"+routineAuthorizationPath ||
+		c.FullPath() == "/api"+coordinationAuthorizationPath || c.FullPath() == "/api"+modelRenewalPath) &&
 		c.Request.Method == http.MethodPost && localRoutineRequest(c) {
 		c.Next()
 		return
@@ -718,7 +721,7 @@ func clientCredentialRoute(method, path string) bool {
 			"/api/conversations/:id/messages/:message_id/retry-eligibility",
 			"/api/conversations/:id/messages/:message_id/turn-gates",
 			"/api/projects", "/api/projects/:id", "/api/projects/:id/members", "/api/projects/:id/resources",
-			"/api/projects/:id/budget", "/api/projects/:id/budget/ledger", "/api/projects/:id/work-items",
+			"/api/projects/:id/openmausbot/space", "/api/projects/:id/budget", "/api/projects/:id/budget/ledger", "/api/projects/:id/work-items",
 			"/api/projects/:id/work-items/:work_item_id", "/api/me/project-invitations",
 			"/api/projects/:id/conversations", "/api/projects/:id/conversations/:conversation_id",
 			"/api/projects/:id/conversations/:conversation_id/messages", "/api/projects/:id/conversations/:conversation_id/tasks",

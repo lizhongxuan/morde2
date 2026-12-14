@@ -74,6 +74,9 @@ type StopResult struct {
 }
 
 type Options struct {
+	// BotAuthority selects a dedicated report-only manager. General platform
+	// handlers cannot be registered on this manager, even after startup.
+	BotAuthority       BotAuthority
 	StoreDir           string
 	ExpectedOwnerUID   uint32
 	Store              operationstore.EventStore
@@ -161,6 +164,8 @@ type activeOperation struct {
 }
 
 type Manager struct {
+	botAuthority                 BotAuthority
+	botPermits                   map[string]*BotPermit
 	closeMu                      sync.Mutex
 	mu                           sync.Mutex
 	workspaceBindingMu           sync.Mutex
@@ -233,6 +238,7 @@ func Open(options Options) (*Manager, error) {
 		preservedLegacy = legacyStore
 	}
 	m := &Manager{
+		botAuthority: options.BotAuthority, botPermits: make(map[string]*BotPermit),
 		store: store, legacyStore: preservedLegacy, ops: make(map[string]operationRecord), handlers: make(map[string]ActionHandler),
 		active: make(map[string]activeOperation), protocol: options.ProtocolVersion, now: options.Now,
 		outputCaptures:    newSupplementalOutputCaptureStore(options.Now),
@@ -246,7 +252,7 @@ func Open(options Options) (*Manager, error) {
 		blockedWorkspaceBindings: make(map[string]struct{}),
 	}
 	for _, handler := range options.Handlers {
-		if handler == nil || strings.TrimSpace(handler.Capability()) == "" || strings.TrimSpace(handler.Action()) == "" {
+		if handler == nil || !m.allowsAction(handler.Capability(), handler.Action()) || strings.TrimSpace(handler.Capability()) == "" || strings.TrimSpace(handler.Action()) == "" {
 			m.closeStores()
 			return nil, ErrInvalidRequest
 		}
@@ -484,7 +490,7 @@ func (m *Manager) RegisterHandlers(handlers []ActionHandler) error {
 	}
 	pending := make(map[string]ActionHandler, len(handlers))
 	for _, handler := range handlers {
-		if handler == nil || strings.TrimSpace(handler.Capability()) == "" || strings.TrimSpace(handler.Action()) == "" {
+		if handler == nil || !m.allowsAction(handler.Capability(), handler.Action()) || strings.TrimSpace(handler.Capability()) == "" || strings.TrimSpace(handler.Action()) == "" {
 			return ErrInvalidRequest
 		}
 		key := handlerKey(handler.Capability(), handler.Action())
@@ -1274,7 +1280,13 @@ func (m *Manager) Submit(ctx context.Context, request contract.ExecuteRequest) (
 	if err := m.checkProtocol(request.ProtocolVersion); err != nil {
 		return contract.Operation{}, err
 	}
+	if !m.allowsAction(request.Capability, request.Action) {
+		return contract.Operation{}, ErrCapabilityUnavailable
+	}
 	if request.WorkspaceViewRole != "" || request.WorkspaceViewSnapshotSHA256 != "" {
+		return contract.Operation{}, ErrInvalidRequest
+	}
+	if m.botAuthority != nil && !validReportArguments(request.Arguments) {
 		return contract.Operation{}, ErrInvalidRequest
 	}
 	arguments, requestHash, err := normalizedRequest(request)
@@ -1412,6 +1424,15 @@ func (m *Manager) Submit(ctx context.Context, request contract.ExecuteRequest) (
 		Status: contract.OperationAccepted,
 	}
 	record := operationRecord{Operation: operation, RequestHash: requestHash, Request: cloneRequest(&request)}
+	if m.botAuthority != nil {
+		permit := m.botPermits[request.OperationID]
+		if permit == nil || permit.RequestSHA256 != requestHash || !m.now().Before(permit.ExpiresAt) {
+			m.mu.Unlock()
+			return contract.Operation{}, ErrFenceRejected
+		}
+		// The operation journal needs the digest and receipt, never report text.
+		record.Request = nil
+	}
 	if err := m.appendOperationLocked(record); err != nil {
 		m.mu.Unlock()
 		return contract.Operation{}, ErrRuntimeStateUnavailable
@@ -1720,10 +1741,23 @@ func (m *Manager) runOperation(ctx context.Context, id string, handler ActionHan
 	defer m.wg.Done()
 	defer active.cancel()
 	defer close(active.done)
+	if m.botAuthority != nil {
+		defer m.RevokeBotPermit(id)
+		var ok bool
+		ctx, ok = m.admitBotOperation(ctx, request)
+		if !ok {
+			return
+		}
+	}
 	m.mu.Lock()
 	operation, exists := m.ops[id]
 	if !exists || operation.Operation.Status != contract.OperationRunning || m.closed || m.poison != nil || !m.store.Ready() {
 		delete(m.active, id)
+		m.mu.Unlock()
+		return
+	}
+	if m.botAuthority != nil && !m.currentBotOperationLocked(ctx, request) {
+		m.denyBotOperationLocked(id)
 		m.mu.Unlock()
 		return
 	}
@@ -1738,6 +1772,9 @@ func (m *Manager) runOperation(ctx context.Context, id string, handler ActionHan
 		}
 	}
 	result, err := handler.Execute(ctx, request)
+	if m.botAuthority != nil && err == nil && !m.verifyBotAuthority(ctx, request) {
+		result, err = nil, ErrOperationUncertain
+	}
 	if capture != nil {
 		m.outputCaptures.finish(id, err == nil && ctx.Err() == nil)
 	}
@@ -1756,7 +1793,7 @@ func (m *Manager) runOperation(ctx context.Context, id string, handler ActionHan
 		// the side-effect result and process state are unknown.
 		operation.Operation.Status = contract.OperationUnknown
 		operation.Operation.Result = nil
-	} else if errors.Is(err, ErrOperationUncertain) {
+	} else if errors.Is(err, ErrOperationUncertain) || (m.botAuthority != nil && err == nil && !m.currentBotOperationLocked(ctx, request)) {
 		operation.Operation.Status = contract.OperationUnknown
 		operation.Operation.Result = nil
 	} else if err != nil {

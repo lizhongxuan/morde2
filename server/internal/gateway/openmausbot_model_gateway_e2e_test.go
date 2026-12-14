@@ -522,6 +522,7 @@ func TestManagedOpenMausBotDesktopActionsEndToEnd(t *testing.T) {
 type managedBotScenario struct {
 	switchInFlight, routine bool
 	coordination            *coordinationModel
+	renewal                 *renewalProbe
 
 	hasTools, legacyCatalog, revokeDuringTurn, apiRestartRecovery, desktop, desktopActions bool
 }
@@ -658,6 +659,9 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := modelGateway.SetModelResponseSealer(sealer); err != nil {
+		t.Fatal(err)
+	}
 	diagnosticGateway := &diagnosticPostgresModelGateway{ModelGatewayService: modelGateway, errors: make(chan error, 4)}
 	capabilities, err := app.NewOpenMausBotModelCapabilityService(store)
 	if err != nil {
@@ -686,6 +690,10 @@ VALUES ('p1234567',NULL,'synthetic','https://model.example/v1','synthetic-model'
 	modelErrorBodies := make(chan string, 4)
 	modelAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		response := &modelGatewayTestResponse{ResponseWriter: w, status: http.StatusOK}
+		if scenario.renewal != nil {
+			scenario.renewal.holdResponse(w, r, router)
+			return
+		}
 		if scenario.coordination != nil && scenario.coordination.limit != nil &&
 			strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+app.OpenMausBotCoordinationPrefix) {
 			if _, err := pool.Exec(r.Context(), "UPDATE model_account_budgets SET token_limit=1 WHERE owner_id=$1", user.ID); err != nil {
@@ -851,6 +859,11 @@ WHERE d.owner_id=$1 AND d.content='代码助手 · 离线交付'`, user.ID).Scan
 		BotID: bot.ID, Title: "Synthetic conversation", IdempotencyKey: "real-db-conversation-1"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if scenario.renewal != nil {
+		releaseOnce.Do(func() { close(release) })
+		runModelRenewal(t, ctx, principal, service, manager, model, bot, conversation, scenario.renewal, router, store)
+		return
 	}
 	if scenario.coordination != nil {
 		releaseOnce.Do(func() { close(release) })

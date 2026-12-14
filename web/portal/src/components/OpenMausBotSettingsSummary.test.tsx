@@ -71,3 +71,50 @@ it('pins pause confirmation to one reviewed private skill and its revision', asy
   expect(await screen.findByRole('button', { name: '恢复技能 review' })).toBeInTheDocument();
   expect(setPrivateSkillMode).toHaveBeenCalledWith(botID, 'review', revision, false);
 });
+
+it('distinguishes reviewed skills, read-only entries and unavailable settings without exposing revisions', async () => {
+  const revision = 'c'.repeat(64);
+  vi.mocked(getOpenMausBotSettingsSummary).mockResolvedValue({
+    ...summary, skills: [...summary.skills, { name: 'paused', enabled: false, revision }, { name: 'pending', enabled: false }],
+  });
+  renderSummary();
+  expect(await screen.findByText('1 个可管理，2 个只读')).toBeInTheDocument();
+  expect(screen.getByText('pending · 已停用')).toBeInTheDocument();
+  expect(screen.getByText('已暂停')).toBeInTheDocument();
+  expect(screen.getByText(/不支持导入或编辑/u)).toBeInTheDocument();
+  expect(screen.getByText(/仅可查看索引大小/u)).toBeInTheDocument();
+  expect(screen.getByText(/不显示或编辑记忆正文/u)).toBeInTheDocument();
+  expect(screen.getByText(/工作区文件读取需在下方单独授权/u)).toBeInTheDocument();
+  expect(screen.getByText(/暂不开放写入或执行命令/u)).toBeInTheDocument();
+  expect(screen.getByText(/外部连接器未开放/u)).toBeInTheDocument();
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.getByRole('button', { name: '恢复技能 paused' })).toBeInTheDocument();
+  expect(screen.queryByText(/c{64}|T09|T10/u)).not.toBeInTheDocument();
+});
+
+it('retains the failed restoration notice when the refreshed skill becomes read-only', async () => {
+  const revision = 'd'.repeat(64);
+  vi.mocked(getOpenMausBotSettingsSummary)
+    .mockResolvedValueOnce({ ...summary, skills: [{ name: 'review', enabled: false, revision }] })
+    .mockResolvedValue({ ...summary, skills: [{ name: 'review', enabled: false }] });
+  vi.mocked(setPrivateSkillMode).mockRejectedValueOnce(new Error('untrusted upstream message'));
+  renderSummary();
+  fireEvent.click(await screen.findByRole('button', { name: '恢复技能 review' }));
+  fireEvent.click(screen.getByText('确认恢复技能'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('未能确认技能「review」的修改');
+  expect(screen.getByText('review · 已停用')).toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  expect(screen.queryByText(/untrusted upstream message/u)).not.toBeInTheDocument();
+  expect(setPrivateSkillMode).toHaveBeenCalledExactlyOnceWith(botID, 'review', revision, true);
+  expect(getOpenMausBotSettingsSummary).toHaveBeenCalledTimes(2);
+});
+
+it('does not treat a write response alone as proof of a successful mode change', async () => {
+  vi.mocked(getOpenMausBotSettingsSummary).mockResolvedValue({ ...summary, memory_enabled: false });
+  renderSummary();
+  fireEvent.click(await screen.findByRole('button', { name: '启用记忆' }));
+  fireEvent.click(screen.getByText('确认启用记忆'));
+  expect(await screen.findByText(/当前值与修改不一致/u)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '启用记忆' })).toBeInTheDocument();
+  expect(setBotMemoryMode).toHaveBeenCalledExactlyOnceWith(botID, true);
+});

@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, join } from "node:path";
 
 function privateFile(path: string, limit: number): string {
@@ -28,17 +28,29 @@ function readCommittedToken(env: NodeJS.ProcessEnv, path: string): string {
   return value.capability;
 }
 
+// Bind request-time credentials to the original process environment object.
+// A copied environment (including a subprocess environment) gets no handle.
+const bindings = new WeakMap<NodeJS.ProcessEnv, () => string>();
+
+export function currentMordeBridgeToken(env: NodeJS.ProcessEnv): string | undefined {
+  return bindings.get(env)?.() ?? (env.OMB_MORDE_BRIDGE_DIGEST ? undefined : env.OMB_MORDE_BRIDGE_TOKEN);
+}
+
 export function createMordeBridgeRotation(env: NodeJS.ProcessEnv) {
   if (env.OMB_MORDE_BRIDGE_ROTATION !== "1" || env.OMB_MORDE_MANAGED !== "1") return undefined;
   const root = dirname(env.OMB_DATA_DIR ?? "");
-  if (!env.OMB_MORDE_BRIDGE_TOKEN || env.OMB_DATA_DIR !== join(root, "data") || env.HOME !== join(root, "home")) {
+  if (env.OMB_DATA_DIR !== join(root, "data") || env.HOME !== join(root, "home")) {
     throw new Error("Missing managed bridge binding");
   }
   const path = join(root, "instance.json");
   const streams = new Set<ServerResponse>();
   const retired = new Set<string>();
   let identity = "";
-  let token = env.OMB_MORDE_BRIDGE_TOKEN;
+  const legacy = !env.OMB_MORDE_BRIDGE_DIGEST;
+  let token = legacy ? env.OMB_MORDE_BRIDGE_TOKEN ?? "" : readCommittedToken(env, path);
+  if (!token || (!legacy && createHash("sha256").update(token).digest("hex") !== env.OMB_MORDE_BRIDGE_DIGEST)) {
+    throw new Error("Invalid managed startup credential");
+  }
   const disconnect = () => {
     for (const stream of streams) stream.destroy();
     streams.clear();
@@ -58,25 +70,38 @@ export function createMordeBridgeRotation(env: NodeJS.ProcessEnv) {
         }
         identity = revision;
       }
-      if (env.OMB_MORDE_BRIDGE_TOKEN !== token) env.OMB_MORDE_BRIDGE_TOKEN = token;
+      if (legacy && env.OMB_MORDE_BRIDGE_TOKEN !== token) env.OMB_MORDE_BRIDGE_TOKEN = token;
       return token;
     } catch {
       // Undefined would re-enable the standalone loopback identity.
-      env.OMB_MORDE_BRIDGE_TOKEN = "";
+      if (legacy) env.OMB_MORDE_BRIDGE_TOKEN = "";
       disconnect();
       return "";
     }
   }
   if (!current()) throw new Error("Could not verify managed bridge binding");
+  bindings.set(env, current);
   const timer = setInterval(current, 1000);
   timer.unref();
   return {
     current,
+    prove(req: IncomingMessage, res: ServerResponse): boolean {
+      const challenge = req.headers["x-morde-bridge-challenge"];
+      if (typeof challenge !== "string" || !/^[0-9a-f]{64}$/u.test(challenge)) return false;
+      const secret = current();
+      if (!secret || req.socket.localPort !== Number(env.OMB_PORT) || !req.socket.remotePort) return false;
+      const proof = createHmac("sha256", secret)
+        .update(`morde-bridge-v1:${req.socket.localPort}:${req.socket.remotePort}:${challenge}`).digest("hex");
+      res.writeHead(204, { "X-Morde-Bridge-Proof": proof, "Cache-Control": "no-store" });
+      res.end();
+      return true;
+    },
     track(stream: ServerResponse) {
       streams.add(stream);
       stream.once("close", () => streams.delete(stream));
     },
     close() {
+      if (bindings.get(env) === current) bindings.delete(env);
       clearInterval(timer);
       disconnect();
     },

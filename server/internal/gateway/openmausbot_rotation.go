@@ -106,7 +106,7 @@ func (m *OpenMausBotManager) attachRotatedBridge(key string, instance *openMausB
 	if err := m.verifyInstance(key, next); err != nil {
 		return err
 	}
-	proxy, err := NewOpenMausBotProxy(openMausBotAddress(next.Port), next.Capability)
+	proxy, err := m.managedProxy(next)
 	if err != nil {
 		return err
 	}

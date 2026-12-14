@@ -1,3 +1,4 @@
+import { managedSandboxCommand } from './start-openmausbot-sandbox.mjs';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -270,7 +271,8 @@ export function prepareOpenMausBot(environment = process.env, options = {}) {
     OMB_WEBHOOK_PORT: String(webhookPort),
     OMB_LOOPBACK_TRUST: 'service',
     OMB_MORDE_MANAGED: '1',
-    OMB_MORDE_BRIDGE_TOKEN: bridgeToken,
+    OMB_MORDE_BRIDGE_DIGEST: createHash('sha256').update(bridgeToken).digest('hex'),
+    OPENSSL_CONF: '/dev/null',
     OMB_MORDE_BRIDGE_ROTATION: '1',
     OMB_OFF_THE_GRID: '1',
     OMB_TELEMETRY: '0',
@@ -300,20 +302,24 @@ export function prepareOpenMausBot(environment = process.env, options = {}) {
 
 function startOpenMausBot() {
   let prepared;
+  let command;
   try {
-    prepared = prepareOpenMausBot();
+    if (process.env.MORDE_OPENMAUSBOT_BRIDGE_TOKEN !== undefined || process.stdin.isTTY) {
+      throw new Error('Managed startup requires a private credential pipe');
+    }
+    const secret = readFileSync(0, 'utf8');
+    prepared = prepareOpenMausBot({ ...process.env, MORDE_OPENMAUSBOT_BRIDGE_TOKEN: secret });
+    command = managedSandboxCommand(prepared);
   } catch (error) {
     console.error(`Bot 启动配置无效: ${error.message}`);
     process.exitCode = 1;
     return;
   }
 
-  // OFF_THE_GRID only disables OpenMausBot's covered data collection. It does not block
-  // model, connector, or other application network traffic; use OS/network policy for that.
-  const child = spawn(process.execPath, ['--experimental-strip-types', join(prepared.runtime, 'server/index.ts')], {
+  const child = spawn(command.executable, [...command.args, '--experimental-strip-types', join(prepared.runtime, 'server/index.ts')], {
     cwd: prepared.runtime,
     env: prepared.childEnvironment,
-    stdio: 'inherit',
+    stdio: ['ignore', 'inherit', 'inherit'],
   });
 
   let shutdownTimer;

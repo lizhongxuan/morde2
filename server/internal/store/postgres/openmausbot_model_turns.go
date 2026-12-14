@@ -256,7 +256,7 @@ func (s *Store) GetOpenMausBotModelCapability(ctx context.Context, digest []byte
 	}
 	var value app.OpenMausBotModelCapability
 	err := s.pool.QueryRow(ctx, `SELECT t.id::text,t.owner_id,t.bot_id,b.upstream_bot_id,t.conversation_id,
-c.upstream_thread_id,t.send_id,t.scope,t.expires_at,COALESCE(t.runtime_message_id,''),COALESCE(t.runtime_execution_id,'')
+c.upstream_thread_id,t.send_id,t.scope,t.expires_at,COALESCE(t.runtime_message_id,''),COALESCE(t.runtime_execution_id,''),t.renewal_generation
 FROM openmausbot_model_turns t
 JOIN users u ON u.id=t.owner_id AND u.status='approved'
 JOIN openmausbot_bot_mappings b ON b.owner_id=t.owner_id AND b.bot_id=t.bot_id AND b.state='active' AND b.scope_key=''
@@ -265,7 +265,7 @@ JOIN openmausbot_message_deliveries d ON d.owner_id=t.owner_id AND d.bot_id=t.bo
 WHERE t.capability_digest=$1 AND t.revoked_at IS NULL AND t.expires_at>clock_timestamp()
   AND d.stop_requested_at IS NULL AND d.state IN ('sending','accepted','unknown')`, digest).Scan(
 		&value.TurnID, &value.OwnerID, &value.BotID, &value.RuntimeBotID, &value.ConversationID,
-		&value.RuntimeConversationID, &value.SendID, &value.Scope, &value.ExpiresAt, &value.RuntimeMessageID, &value.RuntimeExecutionID)
+		&value.RuntimeConversationID, &value.SendID, &value.Scope, &value.ExpiresAt, &value.RuntimeMessageID, &value.RuntimeExecutionID, &value.RenewalGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.OpenMausBotModelCapability{}, domain.NewError(domain.CodeUnauthenticated, "OpenMausBot model authorization is unavailable")
 	}
@@ -287,9 +287,9 @@ func (s *Store) BindOpenMausBotModelExecution(ctx context.Context, value app.Ope
 	err = tx.QueryRow(ctx, `UPDATE openmausbot_model_turns SET runtime_message_id=$6,runtime_execution_id=$7
 WHERE id=$1::uuid AND owner_id=$2 AND bot_id=$3 AND conversation_id=$4 AND send_id=$5
   AND scope='chat.completions' AND revoked_at IS NULL AND expires_at>clock_timestamp()
-  AND (runtime_message_id IS NULL OR (runtime_message_id=$6 AND runtime_execution_id=$7))
+  AND renewal_generation=$8 AND (runtime_message_id IS NULL OR (runtime_message_id=$6 AND runtime_execution_id=$7))
 RETURNING runtime_message_id,runtime_execution_id`, value.TurnID, value.OwnerID, value.BotID,
-		value.ConversationID, value.SendID, messageID, executionID).Scan(&value.RuntimeMessageID, &value.RuntimeExecutionID)
+		value.ConversationID, value.SendID, messageID, executionID, value.RenewalGeneration).Scan(&value.RuntimeMessageID, &value.RuntimeExecutionID)
 	if err != nil {
 		return app.OpenMausBotModelCapability{}, domain.NewError(domain.CodeUnauthenticated, "OpenMausBot model execution is unavailable")
 	}
@@ -419,10 +419,10 @@ func checkOpenMausBotModelTurn(ctx context.Context, tx pgx.Tx, value app.OpenMau
 	}
 	var valid bool
 	err := tx.QueryRow(ctx, `SELECT revoked_at IS NULL AND expires_at>clock_timestamp() AND scope=$6
-  AND runtime_message_id=$7 AND runtime_execution_id=$8
+  AND runtime_message_id=$7 AND runtime_execution_id=$8 AND renewal_generation=$9
 FROM openmausbot_model_turns WHERE id=$1::uuid AND owner_id=$2 AND bot_id=$3 AND conversation_id=$4 AND send_id=$5 FOR SHARE`,
 		value.TurnID, value.OwnerID, value.BotID, value.ConversationID, value.SendID, value.Scope,
-		value.RuntimeMessageID, value.RuntimeExecutionID).Scan(&valid)
+		value.RuntimeMessageID, value.RuntimeExecutionID, value.RenewalGeneration).Scan(&valid)
 	if err != nil || !valid {
 		return domain.NewError(domain.CodeUnauthenticated, "OpenMausBot model authorization is unavailable")
 	}

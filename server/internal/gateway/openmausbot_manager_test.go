@@ -160,8 +160,7 @@ func TestOpenMausBotManagerPassesOnlyRuntimeAllowlist(t *testing.T) {
 		"PATH": true, "LANG": true, "TZ": true,
 		"MORDE_OPENMAUSBOT_DATA_DIR": true, "MORDE_OPENMAUSBOT_HOME": true,
 		"MORDE_OPENMAUSBOT_PORT": true, "MORDE_OPENMAUSBOT_WEBHOOK_PORT": true,
-		"MORDE_OPENMAUSBOT_BRIDGE_TOKEN": true,
-		"OMB_MORDE_MODEL_GATEWAY_URL":    true, "OMB_MORDE_MODEL_IDS": true,
+		"OMB_MORDE_MODEL_GATEWAY_URL": true, "OMB_MORDE_MODEL_IDS": true,
 	}
 	seen := make(map[string]bool)
 	for _, variable := range env {

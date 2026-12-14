@@ -290,3 +290,23 @@
 @media (prefers-reduced-motion: reduce) {
   .project-card { transition: none; }
 }
+
+.project-bot-space {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm, 12px);
+  color: var(--project-muted);
+  background: var(--project-tint);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.project-bot-space-title { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); }
+.project-bot-space-title svg { color: var(--project-accent); width: 17px; height: 17px; }
+.project-bot-space-state { margin-inline-start: auto; font-weight: 600; }
+@media (max-width: 720px) {
+  .project-bot-space-title { flex-basis: 100%; }
+  .project-bot-space-state { margin-inline-start: 0; }
+}

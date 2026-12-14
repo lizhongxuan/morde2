@@ -140,7 +140,7 @@ func (s *ModelUsageAdminService) SetBudget(ctx context.Context, principal identi
 
 func validModelCallSource(source ModelCallSource) bool {
 	switch source {
-	case ModelCallClient, ModelCallChat, ModelCallTask, ModelCallProbe, ModelCallRoute, ModelCallCompaction, ModelCallReview, ModelCallTerminalDelivery, ModelCallOpenMausBot:
+	case ModelCallClient, ModelCallChat, ModelCallTask, ModelCallProbe, ModelCallRoute, ModelCallCompaction, ModelCallReview, ModelCallTerminalDelivery, ModelCallOpenMausBot, ModelCallOpenMausBotRoutine:
 		return true
 	default:
 		return false

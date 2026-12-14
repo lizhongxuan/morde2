@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { components } from '../api/schema';
 import { portalApi } from '../app/api';
 import { messageOutbox } from '../app/message-outbox';
@@ -896,6 +896,11 @@ describe('Projects API integration', () => {
   });
 
   it('keeps project conversations read-only without the OpenMausBot capability while project work items remain usable', async () => {
+    const readSpace = vi.spyOn(api, 'GET').mockResolvedValue({
+      data: { project_id: project.id, actor_id: owner.user_id, space_id: '00000000-0000-4000-8000-000000000003',
+        role: owner.role, budget_configured: true, conversation_enabled: false },
+      response: new Response(),
+    });
     vi.mocked(portalApi.capabilities).mockResolvedValue({ ...readyCapabilities,
       supported_features: ['project_budget_execution', 'conversation_auto_routing_v1'] });
     const failedVersion = { ...projectHistoryMessage, id: 'mfailed1', task_id: undefined, related_task_id: undefined,
@@ -918,6 +923,15 @@ describe('Projects API integration', () => {
     await openProject(false);
 
     expect(await screen.findByText(/当前服务端未开放项目 Bot 对话能力/)).toBeInTheDocument();
+    const space = await screen.findByRole('region', { name: '项目 Bot 空间' });
+    expect(await within(space).findByText('项目预算已配置')).toBeInTheDocument();
+    expect(space).toHaveTextContent('我的身份 · 负责人');
+    expect(space).toHaveTextContent('Bot 共享对话未开通');
+    expect(readSpace).toHaveBeenCalledWith('/api/projects/{id}/openmausbot/space', expect.objectContaining({
+      params: { path: { id: project.id } }, cache: 'no-store',
+    }));
+    expect(screen.queryByRole('button', { name: '发送消息' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '开始语音输入' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新建对话' })).toBeDisabled();
     const prompt = screen.getByLabelText('提交到共享对话的提示');
     expect(prompt).toBeDisabled();

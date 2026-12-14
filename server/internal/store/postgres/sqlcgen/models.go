@@ -1626,6 +1626,7 @@ type ModelCallLedger struct {
 	OpenmausbotTurnID               pgtype.UUID        `json:"openmausbot_turn_id"`
 	OpenmausbotRoutineTurnID        pgtype.UUID        `json:"openmausbot_routine_turn_id"`
 	OpenmausbotCoordinationTurnID   pgtype.UUID        `json:"openmausbot_coordination_turn_id"`
+	OpenmausbotResponseCiphertext   []byte             `json:"openmausbot_response_ciphertext"`
 }
 
 type ModelConnection struct {
@@ -1934,6 +1935,7 @@ type OpenmausbotModelTurn struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
 	RevokedAt          pgtype.Timestamptz `json:"revoked_at"`
+	RenewalGeneration  int64              `json:"renewal_generation"`
 }
 
 type OpenmausbotProfileSyncOperation struct {
@@ -1947,6 +1949,52 @@ type OpenmausbotProfileSyncOperation struct {
 	TargetDescription   string             `json:"target_description"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
+type OpenmausbotProjectCall struct {
+	SpaceID        pgtype.UUID        `json:"space_id"`
+	ProjectID      string             `json:"project_id"`
+	BotID          string             `json:"bot_id"`
+	ConversationID string             `json:"conversation_id"`
+	ActorID        string             `json:"actor_id"`
+	ActorKind      string             `json:"actor_kind"`
+	MemberEpoch    pgtype.UUID        `json:"member_epoch"`
+	Generation     int64              `json:"generation"`
+	RequestKey     string             `json:"request_key"`
+	RequestDigest  []byte             `json:"request_digest"`
+	CallID         string             `json:"call_id"`
+	Source         string             `json:"source"`
+	BudgetVersion  int64              `json:"budget_version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+type OpenmausbotProjectMembership struct {
+	ProjectID string      `json:"project_id"`
+	ActorID   string      `json:"actor_id"`
+	Epoch     pgtype.UUID `json:"epoch"`
+}
+
+type OpenmausbotProjectSpace struct {
+	SpaceID   pgtype.UUID `json:"space_id"`
+	ProjectID string      `json:"project_id"`
+}
+
+type OpenmausbotProjectThread struct {
+	SpaceID          pgtype.UUID        `json:"space_id"`
+	BotID            string             `json:"bot_id"`
+	ConversationID   string             `json:"conversation_id"`
+	ModelID          string             `json:"model_id"`
+	UpstreamBotID    string             `json:"upstream_bot_id"`
+	UpstreamThreadID string             `json:"upstream_thread_id"`
+	RetiredAt        pgtype.Timestamptz `json:"retired_at"`
+}
+
+type OpenmausbotProjectWriter struct {
+	SpaceID    pgtype.UUID        `json:"space_id"`
+	Generation int64              `json:"generation"`
+	InstanceID pgtype.UUID        `json:"instance_id"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	RetiredAt  pgtype.Timestamptz `json:"retired_at"`
 }
 
 type OpenmausbotResourceExecutionSession struct {

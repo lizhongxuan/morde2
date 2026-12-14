@@ -6074,6 +6074,34 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
+  /api/projects/{id}/openmausbot/space:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+    get:
+      tags: [Projects]
+      operationId: getOpenMausBotProjectSpace
+      summary: Read the current member's project Bot space and readiness
+      description: No instance credentials or amounts. Does not grant access to shared conversations or personal Bots.
+      security: [{ portalSession: [] }, { clientCredential: [] }]
+      responses:
+        '200':
+          description: Authorized project scope, with shared conversations disabled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project_id, space_id, actor_id, role, budget_configured, conversation_enabled]
+                properties:
+                  project_id: { type: string }
+                  space_id: { type: string, format: uuid }
+                  actor_id: { type: string }
+                  role: { type: string, enum: [owner, member, viewer] }
+                  budget_configured: { type: boolean }
+                  conversation_enabled: { type: boolean, enum: [false] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
   /api/projects/{id}/budget:
     parameters:
       - { $ref: '#/components/parameters/ProjectId' }
@@ -11125,7 +11153,7 @@ paths:
                       required: [owner_id, source, call_id, model_id, provider_model, reserved_tokens, created_at, unknown_at]
                       properties:
                         owner_id: { $ref: '#/components/schemas/UserId' }
-                        source: { type: string, enum: [client, chat, task, probe, route, compaction, review, terminal_delivery, openmausbot] }
+                        source: { type: string, enum: [client, chat, task, probe, route, compaction, review, terminal_delivery, openmausbot, openmausbot_routine] }
                         call_id: { type: string }
                         model_id: { type: string }
                         provider_model: { type: string }
@@ -11171,7 +11199,7 @@ paths:
               required: [owner_id, source, call_id, input_tokens, output_tokens, evidence]
               properties:
                 owner_id: { $ref: '#/components/schemas/UserId' }
-                source: { type: string, enum: [client, chat, task, probe, route, compaction, review, terminal_delivery, openmausbot] }
+                source: { type: string, enum: [client, chat, task, probe, route, compaction, review, terminal_delivery, openmausbot, openmausbot_routine] }
                 call_id: { type: string, minLength: 8, maxLength: 128 }
                 input_tokens: { type: integer, format: int64, minimum: 0 }
                 output_tokens: { type: integer, format: int64, minimum: 0 }

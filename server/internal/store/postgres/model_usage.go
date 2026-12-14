@@ -1351,6 +1351,11 @@ func (s *Store) SettleModelCall(ctx context.Context, settlement app.ModelCallSet
 		reviewCall.CallID == settlement.CallID && len(reviewCall.RequestDigest) == 32
 	terminalDeliveryCall := settlement.TerminalDeliveryCall
 	terminalDeliveryCallValid := validTerminalDeliverySettlementCall(terminalDeliveryCall, settlement.OwnerID, settlement.CallID)
+	if len(settlement.OpenMausBotResponse) > app.MaxOpenMausBotResponseCiphertext ||
+		len(settlement.OpenMausBotResponse) > 0 && (settlement.Unknown || settlement.ProviderRejected ||
+			settlement.Source != app.ModelCallOpenMausBot && settlement.Source != app.ModelCallOpenMausBotRoutine) {
+		return domain.InvalidArgument("model_call", "invalid model result")
+	}
 	if settlement.Source == app.ModelCallRoute || !domain.ValidUserID(settlement.OwnerID) || settlement.CallID == "" ||
 		(settlement.ProviderRejected && (settlement.Source != app.ModelCallOpenMausBot && settlement.Source != app.ModelCallOpenMausBotRoutine || settlement.Unknown ||
 			!settlement.Usage.Known || settlement.Usage.InputTokens != 0 || settlement.Usage.OutputTokens != 0)) ||
@@ -1514,6 +1519,13 @@ terminal_delivery_claim_generation,terminal_delivery_dispatch_started FROM model
 		}
 		if err != nil {
 			return fmt.Errorf("settle model usage: %w", err)
+		}
+		if len(settlement.OpenMausBotResponse) != 0 {
+			if _, err := tx.Exec(ctx, `UPDATE model_call_ledger SET openmausbot_response_ciphertext=$4
+WHERE owner_id=$1 AND source=$2 AND call_id=$3 AND state='settled'`, settlement.OwnerID, string(settlement.Source),
+				settlement.CallID, settlement.OpenMausBotResponse); err != nil {
+				return fmt.Errorf("store model result: %w", err)
+			}
 		}
 		if settlement.Source == app.ModelCallCompaction {
 			if err := recordConversationSummaryModelResultInTx(ctx, tx, settlement); err != nil {

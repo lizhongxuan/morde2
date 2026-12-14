@@ -19,7 +19,10 @@
 .omb-settings-summary-values > p,
 .omb-settings-summary-row { display: grid; grid-template-columns: minmax(92px, 0.4fr) minmax(0, 1fr); gap: 8px; margin: 0; }
 .omb-settings-summary-values strong { color: var(--muted-strong, #626a78); font-weight: 500; }
+.omb-settings-summary-values strong,
 .omb-settings-summary-values span { overflow-wrap: anywhere; }
+.omb-settings-summary-values > .omb-settings-summary-notice { display: block; font-size: 12px; }
+.omb-settings-summary-notice[role="alert"] { color: var(--danger, #b42318); }
 .omb-settings-summary-note { display: block; margin-top: 4px; }
 
 @media (max-width: 520px) {

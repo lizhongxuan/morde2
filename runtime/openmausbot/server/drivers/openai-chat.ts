@@ -1,7 +1,7 @@
 import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts";
 import { createChatReplay, keepRecent, type DeliveredUserMessage } from "./openai-chat-replay.ts";
 import type { DriverCreateInput, ModelCatalog, ProviderInstance, ProviderSnapshot, RuntimeEvent, RuntimeEventListener, SendTurnInput, TextGenerationOptions } from "../contracts.ts";
-import { validMordeModelCapability } from "../morde-model-capability.ts";
+import { createMordeModelLease, validMordeModelCapability } from "../morde-model-capability.ts";
 import { newEventId, newId } from "../contracts.ts";
 import { CustomHeaderError, customHeaderSecrets, maskCustomSecrets, resolveCustomHeaders, scrubErrorSecrets, type OpenAICompatCustomHeadersConfig, type RuntimeHeaderContext } from "./openai-compat-headers.ts";
 import { ASK_USER_TOOL, ASK_USER_TOOL_DEFINITION, askQuestionSummary, parseAskQuestions, questionChoices } from "../../shared/ask-question.ts";
@@ -511,6 +511,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     const maskable = (value: unknown): value is string => typeof value === "string" && value.length >= 8; // a short placeholder key ("1") would redact every match
     const headerContext: RuntimeHeaderContext = { threadId: turn.threadId, botId: turn.botId, turnId, providerInstanceId: input.instanceId };
     const secrets = [...[options.apiKey, mordeModelCapability].filter(maskable), ...customHeaderSecrets(options.customHeaders, headerContext)];
+    const mordeLease = options.mordeModelGateway && mordeModelCapability
+      ? createMordeModelLease(mordeModelCapability, abort.signal, token => secrets.push(token)) : undefined;
     const mordeIdempotency = new Map<string, { payload: string; key: string }>();
     const mordeIdempotencyKey = (requestId: string, payload: string): string => {
       const previous = mordeIdempotency.get(requestId);
@@ -652,9 +654,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 if (shown) delta(shown, streamKind);
               }, tools.definitions, turn.variant, turn.threadId, {
                 headerContext,
-                ...(mordeModelCapability ? { mordeModelCapability } : {}),
+                ...(mordeLease ? { mordeModelCapability: await mordeLease.begin() } : {}),
                 ...(mordeRequestId ? { mordeRequestId, mordeIdempotencyKey } : {}),
-              });
+              }).finally(() => mordeLease?.end());
               if (mordeRequestId) mordeIdempotency.delete(mordeRequestId);
               // A reply cut off at the token limit may be a call cut short; running half of one is worse than saying so.
               cutOff = Boolean(room && tools.definitions.length && completion.finishReason === "length");
@@ -922,6 +924,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         failure = safeText(asError(value).message).slice(0, 2_000);
         failureText = runtimeErrorText(value);
       } finally {
+        mordeLease?.close();
         turnEntry.ending = true;
         approval.close();
         answer.end();

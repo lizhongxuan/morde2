@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { copyFileSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { managedSandboxCommand } from './start-openmausbot-sandbox.mjs';
 import { prepareOpenMausBot } from './start-openmausbot.mjs';
 
 const capability = 'A'.repeat(43);
@@ -77,7 +81,8 @@ test('claims only the state-matched sibling data and HOME directories and isolat
   assert.equal(prepared.childEnvironment.USERPROFILE, fixture.home);
   assert.equal(prepared.childEnvironment.OMB_PORT, String(port));
   assert.equal(prepared.childEnvironment.OMB_WEBHOOK_PORT, String(webhookPort));
-  assert.equal(prepared.childEnvironment.OMB_MORDE_BRIDGE_TOKEN, capability);
+  assert.equal(JSON.stringify(prepared.childEnvironment).includes(capability), false);
+  assert.match(prepared.childEnvironment.OMB_MORDE_BRIDGE_DIGEST, /^[a-f0-9]{64}$/);
   assert.equal('OPENAI_API_KEY' in prepared.childEnvironment, false);
   assert.equal('ANTHROPIC_API_KEY' in prepared.childEnvironment, false);
   assert.equal(prepared.childEnvironment.XDG_CONFIG_HOME, join(fixture.home, '.config'));
@@ -161,4 +166,65 @@ test('Makefile keeps Bot and PC startup targets independent', (t) => {
   assert.doesNotMatch(makefile, /^pc:[^\n]+$/m);
   assert.doesNotMatch(makefile, /^bot:[^\n]+$/m);
   assert.match(makefile, /node scripts\/start-openmausbot\.mjs/);
+});
+
+test('Darwin enforces the managed process policy across two users and a synthetic project directory', {
+  skip: process.platform !== 'darwin', timeout: 20_000,
+}, async t => {
+  const listeners = [];
+  t.after(() => { for (const listener of listeners) listener.close(); });
+  for (let i = 0; i < 4; i++) {
+    const server = createServer(socket => socket.end());
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    listeners.push(server);
+  }
+  const [gateway, ownerA, ownerB, project] = listeners.map(server => server.address().port);
+  const spaces = ['user-a', 'user-b', 'project'].map((name, i) => {
+    const fixture = createManagedFixture(t, name);
+    const prepared = prepareOpenMausBot(fixture.environment);
+    const file = join(prepared.data, 'private');
+    writeFileSync(file, name);
+    return { ...prepared, file, port: [ownerA, ownerB, project][i] };
+  });
+  for (const space of spaces) {
+    const others = spaces.filter(item => item !== space);
+    const alias = join(space.home, 'foreign');
+    symlinkSync(others[0].file, alias);
+    space.childEnvironment.OMB_MORDE_MODEL_GATEWAY_URL = `http://127.0.0.1:${gateway}/api/model/v1`;
+    const { executable, args } = managedSandboxCommand(space);
+    const probe = `
+      import assert from 'node:assert/strict';
+      import { spawnSync } from 'node:child_process';
+      import { readFileSync, writeFileSync, statSync } from 'node:fs';
+      import { connect } from 'node:net';
+      const { own, foreign, denied, allowed } = JSON.parse(process.argv[1]);
+      writeFileSync(own, 'own');
+      assert.equal(readFileSync(own, 'utf8'), 'own');
+      const forbidden = err => ['EPERM', 'EACCES'].includes(err?.code);
+      for (const path of foreign) {
+        assert.throws(() => readFileSync(path), forbidden);
+        assert.throws(() => writeFileSync(path, 'forbidden'), forbidden);
+      }
+      assert.throws(() => statSync(foreign[0]), forbidden);
+      for (const exe of [process.execPath, '/usr/bin/true']) assert.ok(forbidden(spawnSync(exe, ['-v']).error));
+      const attempt = port => new Promise(resolve => {
+        const socket = connect(port, '127.0.0.1');
+        socket.once('connect', () => { socket.destroy(); resolve('connected'); });
+        socket.once('error', e => resolve(e.code));
+      });
+      for (const p of allowed) assert.equal(await attempt(p), 'connected');
+      for (const p of denied) assert.equal(await attempt(p), 'EPERM');
+      assert.equal(process.env.OMB_MORDE_BRIDGE_TOKEN, undefined);
+    `;
+    const input = { own: space.file, foreign: [...others.map(x => x.file), alias],
+      denied: others.map(x => x.port), allowed: [gateway, space.port] };
+    const child = spawn(executable, [...args, '--input-type=module', '-e', probe, JSON.stringify(input)], {
+      cwd: space.runtime, env: space.childEnvironment, stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let errors = '';
+    child.stderr.on('data', chunk => { errors += chunk; });
+    const [status] = await once(child, 'close');
+    assert.equal(status, 0, errors);
+  }
 });

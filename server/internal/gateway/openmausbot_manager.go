@@ -177,17 +177,10 @@ func NewOpenMausBotManager(options OpenMausBotManagerOptions) (*OpenMausBotManag
 				// Instance capabilities must never be forwarded to a redirect target.
 				return http.ErrUseLastResponse
 			},
-			Transport: &http.Transport{
-				Proxy: nil,
-				DialContext: (&net.Dialer{
-					Timeout:   openMausBotHealthTimeout,
-					KeepAlive: 15 * time.Second,
-				}).DialContext,
-				ResponseHeaderTimeout: openMausBotHealthTimeout,
-				IdleConnTimeout:       30 * time.Second,
-			},
+			Transport: openMausBotPeerTransport{headerTimeout: openMausBotHealthTimeout},
 		},
-		instances: make(map[string]*openMausBotManagedInstance),
+		runtimeHTTPTransport: openMausBotPeerTransport{headerTimeout: 10 * time.Second},
+		instances:            make(map[string]*openMausBotManagedInstance),
 	}, nil
 }
 
@@ -265,7 +258,7 @@ func (m *OpenMausBotManager) HandlerForUser(userID string) (http.Handler, error)
 			return nil, err
 		}
 		if healthy, healthErr := m.instanceHealthy(state); healthErr == nil && healthy {
-			handler, handlerErr := NewOpenMausBotProxy(openMausBotAddress(state.Port), state.Capability)
+			handler, handlerErr := m.managedProxy(state)
 			if handlerErr != nil {
 				return nil, handlerErr
 			}
@@ -420,7 +413,7 @@ func (m *OpenMausBotManager) startInstance(state openMausBotInstanceState, userI
 	if m.modelGatewayURL != "" {
 		command.Env = append(command.Env, "OMB_MORDE_OWNER_ID="+userID)
 	}
-	command.Stdin = nil
+	command.Stdin = strings.NewReader(state.Capability)
 	command.Stdout = io.Discard
 	command.Stderr = io.Discard
 	if err := command.Start(); err != nil {
@@ -435,7 +428,7 @@ func (m *OpenMausBotManager) startInstance(state openMausBotInstanceState, userI
 	deadline := time.Now().Add(m.startup)
 	for time.Now().Before(deadline) {
 		if healthy, err := m.instanceHealthy(state); err == nil && healthy {
-			handler, handlerErr := NewOpenMausBotProxy(openMausBotAddress(state.Port), state.Capability)
+			handler, handlerErr := m.managedProxy(state)
 			if handlerErr != nil {
 				stopOpenMausBotChild(command.Process, done)
 				return nil, nil, nil, handlerErr
@@ -461,7 +454,6 @@ func (m *OpenMausBotManager) commandEnvironment(state openMausBotInstanceState, 
 		"MORDE_OPENMAUSBOT_HOME=" + filepath.Join(m.dataRoot, key, "home"),
 		"MORDE_OPENMAUSBOT_PORT=" + strconv.Itoa(state.Port),
 		"MORDE_OPENMAUSBOT_WEBHOOK_PORT=" + strconv.Itoa(state.WebhookPort),
-		"MORDE_OPENMAUSBOT_BRIDGE_TOKEN=" + state.Capability,
 	}
 	if m.modelGatewayURL != "" {
 		environment = append(environment, "OMB_MORDE_MODEL_GATEWAY_URL="+m.modelGatewayURL,
@@ -607,6 +599,9 @@ func (m *OpenMausBotManager) instanceHealthy(state openMausBotInstanceState) (bo
 	}
 	request.Header.Set(OpenMausBotCapabilityHeader, state.Capability)
 	response, err := m.client.Do(request)
+	if errors.Is(err, errUnverifiedBotPeer) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}

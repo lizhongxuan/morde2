@@ -211,7 +211,7 @@ func validOpenMausBotCancellationOperation(value OpenMausBotResourceOperationRec
 		domain.ValidTaskID(value.RuntimeTaskID) && domain.ValidBotProfileID(value.BotID) && domain.ValidConversationID(value.ConversationID) &&
 		validOpenMausBotMessageSendID(value.SendID) && domain.ValidHostID(value.HostID) && domain.ValidWorkspaceID(value.WorkspaceID) &&
 		value.GrantVersion > 0 && value.Action.Valid() && value.LeaseVersion > 0 && value.Fence.RuntimeGeneration > 0 &&
-		domain.ValidServiceInstanceID(value.Fence.RuntimeInstanceID) && value.Fence.ControlVersion >= 0 && value.Fence.AIAllowed &&
+		domain.ValidHostRuntimeInstanceID(value.Fence.RuntimeInstanceID) && value.Fence.ControlVersion >= 0 && value.Fence.AIAllowed &&
 		value.WorkspaceBindingVersion > 0 && (value.Status == task.OperationPrepared || value.Status == task.OperationDispatched || value.Status == task.OperationUnknown)
 }
 

@@ -48,7 +48,7 @@ func (h *actionHandler) Execute(ctx context.Context, request contract.ExecuteReq
 	if request.Capability != h.Capability() || request.Action != h.action || !validOperationID(request.OperationID) {
 		return nil, ErrInvalidRequest
 	}
-	write := h.action == "write"
+	write := h.action == "write" || h.action == "create"
 	run, ok := h.workspace.registry.begin(request.OperationID, write)
 	if !ok {
 		return nil, runtimecore.ErrOperationConflict
@@ -83,6 +83,10 @@ func (h *actionHandler) Execute(ctx context.Context, request contract.ExecuteReq
 	switch h.action {
 	case "read":
 		return executeRead(ctx, root, request.Arguments)
+	case "create":
+		result, didCommit, err := createBotReport(ctx, h.workspace, root, request)
+		committed = didCommit
+		return result, err
 	case "write":
 		result, didCommit, err := executeWrite(ctx, h.workspace, root, request)
 		committed = didCommit
@@ -105,7 +109,7 @@ func (h *actionHandler) Stop(ctx context.Context, operation contract.Operation) 
 	if operation.Capability != h.Capability() || operation.Action != h.action || !validOperationID(operation.OperationID) {
 		return runtimecore.StopResult{}, ErrInvalidRequest
 	}
-	return h.workspace.registry.stop(ctx, operation.OperationID, h.action == "write")
+	return h.workspace.registry.stop(ctx, operation.OperationID, h.action == "write" || h.action == "create")
 }
 
 type readArguments struct {

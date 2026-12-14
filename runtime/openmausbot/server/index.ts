@@ -12616,6 +12616,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   }
   const path = url.pathname;
   const method = req.method ?? "GET";
+  if (method === "GET" && path === "/api/health" && mordeBridgeRotation?.prove(req, res)) return;
   const mordeBridgeToken = mordeBridgeRotation?.current() ?? process.env.OMB_MORDE_BRIDGE_TOKEN;
   if (mordeBridgeToken !== undefined && (path === "/api" || path.startsWith("/api/")) &&
     !hasValidMordeBridgeCapability(req, mordeBridgeToken)) {

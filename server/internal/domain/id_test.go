@@ -130,3 +130,15 @@ func TestIDValidationAndRetry(t *testing.T) {
 		t.Fatalf("expected exhausted retries, got %v", err)
 	}
 }
+
+func TestHostRuntimeInstanceID(t *testing.T) {
+	id := "ri_0123456789ABCDEFGHIJKL-_"
+	if !ValidHostRuntimeInstanceID(id) || ValidServiceInstanceID(id) || !ValidHostRuntimeInstanceID("12345678-1234-1234-1234-123456789abc") {
+		t.Fatal("host and service IDs must be distinguished")
+	}
+	for _, bad := range []string{"", id[:26], id + "0", id[:26] + "/", id[:26] + "\n", id[:26] + "=", "xx_" + id[3:]} {
+		if ValidHostRuntimeInstanceID(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

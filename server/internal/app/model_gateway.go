@@ -205,6 +205,7 @@ type ModelCallSettlement struct {
 	Usage                 ModelUsage
 	ProviderReportedModel string
 	Unknown               bool
+	OpenMausBotResponse   []byte
 	// ProviderRejected records a Bot provider refusal only when there is
 	// explicit evidence that no model usage occurred.
 	ProviderRejected     bool
@@ -849,6 +850,17 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 		BudgetPlanID: call.BudgetPlanID, BudgetCallID: call.BudgetCallID, BudgetRequestDigest: call.BudgetRequestDigest,
 		RequestDigest: digest[:], ReservedTokens: reserve, InteractiveModelCallReserve: s.interactiveModelCallReserve,
 	}
+	managedBot := call.Source == ModelCallOpenMausBot || call.Source == ModelCallOpenMausBotRoutine
+	if managedBot {
+		if recovered, found, err := s.recoverOpenMausBotModelResponse(ctx, reservation); err != nil || found {
+			if err == nil {
+				if err := validateGatewayToolResponse(call, recovered); err != nil {
+					return ModelResponse{}, err
+				}
+			}
+			return recovered, err
+		}
+	}
 	if call.BudgetPlanID != "" {
 		preparations, ok := s.store.(ModelBudgetPreparationValidator)
 		if !ok {
@@ -944,7 +956,6 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 	}
 	projectCall := projectID != "" && !endpoint.Personal
 	budgetShadowPlan := s.planTaskModelBudgetShadow(ctx, call, call.Request, endpoint, projectID)
-	managedBot := call.Source == ModelCallOpenMausBot || call.Source == ModelCallOpenMausBotRoutine
 	if call.Source == ModelCallTask && !adaptiveTaskBudget {
 		// The submitted ceiling remains the idempotency intent. A mutable quota
 		// snapshot must not interfere with recovery of an already-settled call.
@@ -1085,13 +1096,19 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 		response.Usage.InputTokens == 0 && response.Usage.OutputTokens == 0 {
 		providerRejection = confirmedNoUsageProviderRejection(callErr, response.Usage)
 	}
+	// An interrupted stream may still have definitive metering. A provider
+	// claiming zero usage alongside a non-zero count is contradictory. Keep
+	// the reservation pending reconciliation instead of charging or retrying.
+	var failure *ModelClientError
+	contradictoryUsage := managedBot && errors.As(callErr, &failure) && failure.ConfirmedNoUsage &&
+		(response.Usage.InputTokens != 0 || response.Usage.OutputTokens != 0)
 	retryableFailure := providerRejection != nil
 	if retryableFailure {
 		response.Usage = ModelUsage{Known: true}
 	}
 	settlement := ModelCallSettlement{Source: call.Source, OwnerID: ownerID, CallID: reservation.CallID, Usage: response.Usage,
 		ProviderReportedModel: response.ProviderReportedModel,
-		Unknown:               callErr != nil && !retryableFailure || !response.Usage.Known,
+		Unknown:               contradictoryUsage || callErr != nil && !retryableFailure && !managedBot || !response.Usage.Known,
 		ProviderRejected:      (call.Source == ModelCallOpenMausBot || call.Source == ModelCallOpenMausBotRoutine) && retryableFailure,
 		Summary:               call.Summary}
 	if call.Source == ModelCallTerminalDelivery {
@@ -1136,6 +1153,14 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 			s.observeModelUsage(ModelCallSettlement{Source: call.Source, Usage: response.Usage}, reservation, providerDuration)
 			return ModelResponse{}, overageErr
 		}
+	}
+	// Interrupted responses with verified usage are charged, but never
+	// delivered as complete replies. Retrying an unknown call cannot dispatch it.
+	var botOutputErr error
+	if managedBot && s.responseSealer != nil && !settlement.Unknown && callErr == nil &&
+		(endpoint.Personal || response.Usage.InputTokens+response.Usage.OutputTokens <= reserve) &&
+		validateGatewayToolResponse(call, response) == nil {
+		settlement.OpenMausBotResponse, botOutputErr = sealOpenMausBotModelResponse(s.responseSealer, reservation, response)
 	}
 	var summaryOutputErr error
 	var reviewOutputErr error
@@ -1279,7 +1304,7 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 			s.observeModelUsage(ModelCallSettlement{Source: call.Source, Unknown: true}, reservation, providerDuration)
 			return ModelResponse{}, fmt.Errorf("settle project review model call: %w", settleErr)
 		}
-		if (call.Source == ModelCallTask && !settlement.Unknown ||
+		if ((call.Source == ModelCallTask || managedBot) && !settlement.Unknown ||
 			call.Source == ModelCallCompaction || call.Source == ModelCallReview || call.Source == ModelCallTerminalDelivery) && !projectCall {
 			unknownCtx, cancelUnknown := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancelUnknown()
@@ -1324,6 +1349,9 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 		}
 		return ModelResponse{}, modelConnectionCheckError(callErr)
 	}
+	if botOutputErr != nil {
+		return ModelResponse{}, botOutputErr
+	}
 	if summaryOutputErr != nil {
 		return ModelResponse{}, summaryOutputErr
 	}
@@ -1350,25 +1378,8 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 	if call.Source == ModelCallTask && !ValidDSHModelResponse(response) && !ValidTaskModelTextTruncation(response) && !ValidTaskModelOutputLimitContinuation(response) {
 		return ModelResponse{}, domain.NewError(domain.CodeUpstreamError, "model provider returned an invalid task response")
 	}
-	seenCallIDs := make(map[string]struct{}, len(response.ToolCalls))
-	for _, toolCall := range response.ToolCalls {
-		if !validAgentJSONObject([]byte(toolCall.Arguments), maxAgentToolArgsBytes) ||
-			(call.Source != ModelCallTask && (len(toolCall.CallID) < 1 || len(toolCall.CallID) > 256)) {
-			return ModelResponse{}, domain.NewError(domain.CodeUpstreamError, "model provider returned an invalid tool call")
-		}
-		if call.Source != ModelCallTask {
-			if _, exists := seenCallIDs[toolCall.CallID]; exists {
-				return ModelResponse{}, domain.NewError(domain.CodeUpstreamError, "model provider returned an invalid tool call")
-			}
-			seenCallIDs[toolCall.CallID] = struct{}{}
-		}
-		declared := false
-		for _, tool := range call.Request.Tools {
-			declared = declared || tool.Name == toolCall.Name
-		}
-		if !declared || (call.Request.RequiredTool != "" && toolCall.Name != call.Request.RequiredTool) {
-			return ModelResponse{}, domain.NewError(domain.CodeUpstreamError, "model provider returned a tool call not allowed by the request")
-		}
+	if err := validateGatewayToolResponse(call, response); err != nil {
+		return ModelResponse{}, err
 	}
 	if call.Source == ModelCallReview {
 		model, err := taskValidationReviewModelFromResponse(call.ModelID, endpoint.Version, endpoint.Endpoint.BaseURL,
@@ -1382,6 +1393,30 @@ func (s *ModelGatewayService) Complete(ctx context.Context, call ModelCall) (Mod
 		attachTaskToolModelReference(&response, reservation, settlement.ResponseDigest)
 	}
 	return response, nil
+}
+
+func validateGatewayToolResponse(call ModelCall, response ModelResponse) error {
+	seenCallIDs := make(map[string]struct{}, len(response.ToolCalls))
+	for _, toolCall := range response.ToolCalls {
+		if !validAgentJSONObject([]byte(toolCall.Arguments), maxAgentToolArgsBytes) ||
+			(call.Source != ModelCallTask && (len(toolCall.CallID) < 1 || len(toolCall.CallID) > 256)) {
+			return domain.NewError(domain.CodeUpstreamError, "model provider returned an invalid tool call")
+		}
+		if call.Source != ModelCallTask {
+			if _, exists := seenCallIDs[toolCall.CallID]; exists {
+				return domain.NewError(domain.CodeUpstreamError, "model provider returned an invalid tool call")
+			}
+			seenCallIDs[toolCall.CallID] = struct{}{}
+		}
+		declared := false
+		for _, tool := range call.Request.Tools {
+			declared = declared || tool.Name == toolCall.Name
+		}
+		if !declared || (call.Request.RequiredTool != "" && toolCall.Name != call.Request.RequiredTool) {
+			return domain.NewError(domain.CodeUpstreamError, "model provider returned a tool call not allowed by the request")
+		}
+	}
+	return nil
 }
 
 func attachCurrentTaskTurnMessageID(response *ModelResponse, messageID string) {

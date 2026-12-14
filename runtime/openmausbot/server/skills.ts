@@ -22,6 +22,8 @@ import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
+import { isMordeManagedRuntime } from "./morde-managed.ts";
+import { managedSkillContentMatches } from "./morde-private-skill.ts";
 import { redactSecretsInText } from "./redact.ts";
 import {
   githubSkillOriginSchema, prepareSkillFolder, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder, type GitHubSkillOrigin, type SkillFolderFile,
@@ -443,7 +445,9 @@ export function syncSkillLinks(
 
 /** Where syncSkillLinks links each of this bot's enabled skills. */
 export function ownSkillLinks(botId: string): Map<string, string> {
-  return new Map(Object.entries(readManifest(botId)).flatMap(([name, entry]) => entry.enabled ? [[name, skillTarget(workspaceDir(botId), name, entry)] as const] : []));
+  const managed = isMordeManagedRuntime();
+  return new Map(Object.entries(readManifest(botId)).flatMap(([name, entry]) =>
+    entry.enabled && (!managed || skillContentMatches(botId, name, entry)) ? [[name, skillTarget(workspaceDir(botId), name, entry)] as const] : []));
 }
 
 export interface SkillListing {
@@ -464,10 +468,11 @@ export interface SkillListing {
   allBots?: true;
 }
 
-function skillContentMatches(botId: string, name: string, entry: SkillManifestEntry): boolean {
+function skillContentMatches(botId: string, name: string, entry: SkillManifestEntry, managed = isMordeManagedRuntime()): boolean {
   try {
     const directory = skillDirectory(botId, name, entry);
     if (!directory) return false;
+    if (managed && !entry.package && !entry.allBots) return managedSkillContentMatches(directory, entry);
     const file = join(directory, "SKILL.md");
     if (!lstatSync(file).isFile()) return false;
     if (createHash("sha256").update(readFileSync(file)).digest("hex") !== entry.sha256) return false;
@@ -579,7 +584,7 @@ function modeRevision(botId: string, name: string, entry: SkillManifestEntry): s
 export function managedPrivateSkills(botId: string) {
   return Object.entries(readManifest(botId)).flatMap(([name, entry]) => {
     if (entry.allBots || entry.package) return [];
-    const intact = skillContentMatches(botId, name, entry);
+    const intact = skillContentMatches(botId, name, entry, true);
     return [{ name, enabled: entry.enabled && intact, origin: "private",
       ...(intact && (entry.enabled || entry.mordePaused) ? { revision: modeRevision(botId, name, entry) } : {}) }];
   });
@@ -591,7 +596,7 @@ export function changeManagedSkill(botId: string, name: string, revision: string
   const manifest = readManifest(botId);
   const entry = manifest[name];
   if (!entry || entry.package || entry.allBots || entry.enabled === enabled || (enabled && !entry.mordePaused) ||
-      modeRevision(botId, name, entry) !== revision || !skillContentMatches(botId, name, entry)) return false;
+      modeRevision(botId, name, entry) !== revision || !skillContentMatches(botId, name, entry, true)) return false;
   entry.enabled = enabled;
   entry.mordeModeVersion = randomUUID();
   if (enabled) delete entry.mordePaused;
@@ -987,7 +992,8 @@ function updatePreparedSkill(
     ) {
       return { error: "the installed skill changed after this update was proposed — review a fresh update" };
     }
-    const { referencesSha256: _previousReferences, ...unchanged } = latest;
+    // A managed pause applies only to the revision that was paused.
+    const { referencesSha256: _previousReferences, mordePaused: _paused, mordeModeVersion: _version, ...unchanged } = latest;
     const entry: SkillManifestEntry = {
       ...unchanged,
       ...(referencesSha256 ? { referencesSha256 } : {}),

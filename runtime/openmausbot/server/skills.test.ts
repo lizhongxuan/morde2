@@ -26,6 +26,7 @@ import {
   INDEX_MAX_SKILLS,
   listSkills,
   listStagedSkillWrites,
+  ownSkillLinks,
   parseSkillMd,
   readSkillFile,
   readSkillReferences,
@@ -394,6 +395,46 @@ describe("install → review → enable lifecycle", () => {
       if (process.platform !== "win32") expect(statSync(join(linked, "scripts", "run.sh")).mode & 0o100).toBe(0o100);
     }
     expect("error" in installSkill(bot, "src", [{ path: "SKILL.md", content: SKILL("deploy-helper") }])).toBe(true);
+  });
+
+  it("only exposes an intact private skill tree to a managed Bot", () => {
+    vi.stubEnv("OMB_MORDE_MANAGED", "1");
+    try {
+      const name = "managed-folder";
+      installSkill(bot, "fixture", FOLDER(name));
+      expect(setSkillEnabled(bot, name, true)).toMatchObject({ enabled: true });
+      const change = (enabled: boolean) => changeManagedSkill(bot, name, managedPrivateSkills(bot)[0]!.revision!, enabled);
+      expect(change(false)).toBe(true);
+      expect(change(true)).toBe(true);
+      expect(skillsSystemPrompt({ id: bot })).toContain(name);
+      const folder = join(workspaceDir(bot), "skills", name);
+      const added = join(folder, "references", "deep", "extra.md");
+      writeFileSync(added, "Not part of the review");
+      expect(managedPrivateSkills(bot)[0]).toEqual({ name, enabled: false, origin: "private" });
+      expect(skillsSystemPrompt({ id: bot })).toBe("");
+      expect(ownSkillLinks(bot).has(name)).toBe(false);
+      expect(existsSync(join(workspaceDir(bot), ".agents", "skills", name))).toBe(false);
+      rmSync(added);
+      expect(change(false)).toBe(true);
+      const revision = managedPrivateSkills(bot)[0]!.revision!;
+      const restore = () => changeManagedSkill(bot, name, revision, true);
+      mkdirSync(added);
+      expect(restore()).toBe(false);
+      rmSync(added, { recursive: true });
+      const tracked = join(folder, "references", "deep", "table.md");
+      const moved = join(scratch, "reviewed-table.md");
+      writeFileSync(moved, readFileSync(tracked));
+      rmSync(tracked);
+      symlinkSync(moved, tracked);
+      expect(restore()).toBe(false);
+      rmSync(tracked);
+      writeFileSync(tracked, "Modified after review");
+      expect(restore()).toBe(false);
+      writeFileSync(tracked, readFileSync(moved));
+      expect(restore()).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("blocks a skill once a file that came in changes or goes, not when a run adds one beside them", () => {
@@ -1428,6 +1469,19 @@ describe("learned skill references", () => {
       "references/edge-cases.md",
     ]);
     expect(listSkills(bot)[0]).toMatchObject({ name: "file-expense", enabled: true });
+  });
+
+  it("preserves reviewed references but never carries a managed pause over to a different revision", () => {
+    learn("create", [ref("edge-cases")]);
+    const name = "file-expense";
+    const pause = () => changeManagedSkill(bot, name, managedPrivateSkills(bot)[0]!.revision!, false);
+    expect(pause()).toBe(true);
+    expect(changeManagedSkill(bot, name, managedPrivateSkills(bot)[0]!.revision!, true)).toBe(true);
+    expect(pause()).toBe(true);
+    const paused = managedPrivateSkills(bot)[0]!.revision!;
+    learn("update", [ref("edge-cases", "Reviewed replacement.")]);
+    expect(managedPrivateSkills(bot)[0]).toEqual({ name, enabled: false, origin: "private" });
+    expect(changeManagedSkill(bot, name, paused, true)).toBe(false);
   });
 
   it("keeps unmentioned references on update, replaces named ones, and removes empty ones", () => {

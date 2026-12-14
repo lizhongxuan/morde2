@@ -4106,6 +4106,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/openmausbot/space": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the current member's project Bot space and readiness
+         * @description No instance credentials or amounts. Does not grant access to shared conversations or personal Bots.
+         */
+        get: operations["getOpenMausBotProjectSpace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/budget": {
         parameters: {
             query?: never;
@@ -21758,6 +21780,42 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getOpenMausBotProjectSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized project scope, with shared conversations disabled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        project_id: string;
+                        /** Format: uuid */
+                        space_id: string;
+                        actor_id: string;
+                        /** @enum {string} */
+                        role: "owner" | "member" | "viewer";
+                        budget_configured: boolean;
+                        /** @enum {boolean} */
+                        conversation_enabled: false;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
     getProjectBudget: {
         parameters: {
             query?: never;
@@ -27983,7 +28041,7 @@ export interface operations {
                         items: {
                             owner_id: components["schemas"]["UserId"];
                             /** @enum {string} */
-                            source: "client" | "chat" | "task" | "probe" | "route" | "compaction" | "review" | "terminal_delivery" | "openmausbot";
+                            source: "client" | "chat" | "task" | "probe" | "route" | "compaction" | "review" | "terminal_delivery" | "openmausbot" | "openmausbot_routine";
                             call_id: string;
                             model_id: string;
                             provider_model: string;
@@ -28042,7 +28100,7 @@ export interface operations {
                 "application/json": {
                     owner_id: components["schemas"]["UserId"];
                     /** @enum {string} */
-                    source: "client" | "chat" | "task" | "probe" | "route" | "compaction" | "review" | "terminal_delivery" | "openmausbot";
+                    source: "client" | "chat" | "task" | "probe" | "route" | "compaction" | "review" | "terminal_delivery" | "openmausbot" | "openmausbot_routine";
                     call_id: string;
                     /** Format: int64 */
                     input_tokens: number;
