@@ -1,6 +1,10 @@
 # Morde
 
-> **Morde2 当前阶段：PC 端先行。**用户界面基于 Morde 原生工作台，Bot 的会话、模型驱动、工具调用与委派交给 OpenMausBot 后端；Morde 负责身份、授权、项目和平台资源，不嵌入上游客户端，也不维护第二套 Bot 执行循环。对话和任务是两条独立的信息轨道：对话正文只放消息；任务页与会话工作区显示 OpenMausBot 任务记录，只用“运行中 / 已结束”两类并将运行中置顶，“已结束”不代表成功。主窗口收起后，macOS 刘海左侧显示单个 Morde 图标和待处理数量；真实 Electron 合成服务 smoke 已验证图标点击、事项列表、数量变化、断连提示和恢复。多显示器、辅助功能、真实服务及整体端到端体验仍待验收。错误提示贴近对应表单、列表或资源区域，使用安全中文说明；只在可安全恢复时提供重试，并避免重复全局提示。以[最新 PC 端设计稿](docs/Morde2-PC端功能设计稿.html)、[后端对接方案](docs/Morde2客户端对接OpenMausBot后端设计.md)和[实施任务清单](docs/Morde2对接OpenMausBot后端实施任务todo清单文档.md)为准；状态证据见[接入现状](docs/Morde2-OpenMausBot.md)。本阶段只实施 PC，iOS 与管理端不在本次验收范围。
+**Morde2 · PC 先行**　[交付全景](docs/Morde2-交付全景.html) · [全项目架构](docs/Morde2-全项目架构重设计.md) · [实施总结与验收证据](docs/Morde2对接OpenMausBot后端实施任务todo清单文档.md#delivery-plan)
+
+Morde 提供客户端、身份、授权、项目和平台资源，OpenMausBot 后端负责会话执行、模型驱动、工具选择与委派。PC 与必要服务端已通过部分本地验收。下一步用一次发布检查验证指定工作区写入、撤权和回执恢复。当前不开放 Bot 写入、终端、界面操作和项目共享。iOS 和管理 Web 分别验收。
+
+对话正文只显示消息。任务页和侧栏将运行中的任务置顶，已结束的任务仍需核对结果。主窗口收起后，macOS 刘海左侧显示一个带待处理数量的图标。内屏点击、事项定位和断线恢复已用实际 Electron 与合成服务验证，多屏和辅助功能待验。错误就近提示，写入结果不明时先核对。详见[交互稿](docs/Morde2-PC端功能设计稿.html)、[后端对接方案](docs/Morde2客户端对接OpenMausBot后端设计.md)和[历史接入记录](docs/Morde2-OpenMausBot.md)。
 
 [简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md)
 

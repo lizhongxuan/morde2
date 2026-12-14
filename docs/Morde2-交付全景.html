@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Morde2 · 交付全景</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f8fd;color:#1b304c;font:15px/1.65 "PingFang SC","Microsoft Yahei",system-ui,sans-serif}a{color:#185ac4;text-underline-offset:4px}a:hover{text-decoration-thickness:2px}button{font:inherit;color:inherit;cursor:pointer;background:transparent;border:0;border-radius:8px;padding:6px 12px}button:hover{background:#f0f5ff}button[aria-pressed=true]{background:#e7f0ff;color:#104eb9;font-weight:600}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #2369ee;outline-offset:3px}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,3.4vw,37px);line-height:1.35;letter-spacing:-.02em}h2{font-size:20px}h3{font-size:16px}header{background:white;border-bottom:1px solid #d9e4f2}.row,nav,.buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.row{justify-content:space-between}.wrap,main{width:min(1100px,92%);margin:auto}.wrap{padding:14px 0}.logo{font-size:21px;font-weight:730;letter-spacing:-1px;display:flex;align-items:center;gap:11px}.logo small{letter-spacing:0;border-left:1px solid #d7dfeb;padding-left:13px;font-size:15px;font-weight:500}nav{gap:20px;font-size:14px}nav a{text-decoration:none}main{padding:32px 0 42px}.kicker,small,footer,.muted{font-size:13px;color:#546982}.kicker{font-weight:650;color:#235cb5;margin-bottom:6px}.intro{max-width:880px;color:#465e79;margin-top:10px}.next{background:#e9f2ff;border-left:3px solid #2a68ee;padding:12px 16px;margin-top:19px;font-size:14px}.panel{border:1px solid #d9e5f4;background:white;border-radius:15px;margin-top:20px;overflow:hidden}.pad{padding:18px 22px}.demo{display:grid;grid-template-columns:1.16fr 1fr;border-top:1px solid #e3ebf6}.facts{background:#f8fbff;padding:20px 24px;border-left:1px solid #e3ebf6;overflow-wrap:anywhere}.facts h3{font-size:18px;margin:6px 0}.facts p{font-size:14px;color:#415875}.facts small{display:block;margin-top:12px}.steps{list-style:none;padding:14px 22px;margin:0;counter-reset:step}.steps li{padding:7px 0;display:grid;grid-template-columns:26px 1fr;align-items:baseline;gap:9px;font-size:14px}.steps li:before{counter-increment:step;content:counter(step);background:#edf4ff;color:#1657bd;border-radius:50%;font:600 13px/24px system-ui;text-align:center}.steps b{margin-right:9px}.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:13px;color:#345880;background:#eef3fb;white-space:nowrap}.ok{color:#006a54;background:#e0f6ef}.wait{color:#864900;background:#fff2d8}.pipe{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin:16px 0}.pipe div{border-top:2px solid #91b6ff;padding:10px 4px 0;position:relative}.pipe div:not(:last-child):after{content:'→';position:absolute;right:-15px;top:10px;color:#5480bf}.pipe small{display:block;margin-top:3px}.buttons{gap:3px;font-size:14px}summary{cursor:pointer;color:#1c579d;font-size:14px}details p{margin-top:8px;font-size:14px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:11px 16px;border-top:1px solid #e1e9f4;vertical-align:top}th{font-size:13px;background:#f6f9fd;color:#425b78}td:first-child{font-variant-numeric:tabular-nums;font-weight:650}td:nth-child(3){width:30%}td:last-child{width:47%;color:#435a74}tbody tr:hover{background:#f8fbff}footer{padding:20px 0;overflow-wrap:anywhere}footer p{margin-top:7px}.counts{font-size:14px;color:#536884;margin-top:4px}#copy{border:1px solid #c8daf3;color:#164fa9;background:white}#payload{display:block;width:100%;min-height:116px;padding:10px;font:inherit;border:1px solid #c8daf3;border-radius:9px;background:#f9fbff;color:inherit;margin-top:10px}#copyStatus{color:#34617a}
+@media(max-width:850px){.demo{grid-template-columns:1fr}.facts{border-left:0;border-top:1px solid #e3ebf6}.pipe{grid-template-columns:1fr 1fr}.pipe div:nth-child(2):after{display:none}.row{gap:12px}.pad{padding:15px}.buttons button{padding:5px 9px}}
+@media(max-width:650px){nav{gap:12px}.wrap{padding:11px 0}main{padding-top:20px}.steps,.facts{padding:13px 15px}thead{display:none}table,tbody{display:block}tbody tr{display:grid;grid-template-columns:62px 1fr;padding:13px 15px;border-top:1px solid #d9e4f2;gap:5px}td{padding:0;border:0}td:nth-child(3),td:last-child{width:auto;grid-column:1/-1}.pipe{gap:14px}.kicker{font-size:12px}}
+[hidden]{display:none!important}@media print{main,.wrap{width:100%}nav,.buttons,#copy{display:none}body{background:white}.panel{overflow:visible}tr,.demo,.pipe{break-inside:avoid}tr[hidden]{display:table-row!important}}
+</style>
+<header><div class="wrap row">
+<div class="logo"><svg aria-hidden="true" width="26" height="24" viewBox="0 0 26 24"><path d="M2 19Q6 -3 10 10L13 16L16 10Q20 -3 24 19" fill="none" stroke="#1071f6" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Morde2 <small>交付全景</small></div>
+<nav><a href="#scene">场景推演</a><a href="#layers">架构分工</a><a href="#todo">任务总表</a><a href="Morde2-全项目架构重设计.md">设计全文 ↗</a></nav>
+</div></header>
+<main>
+<div class="kicker">本地评审 · release / 140f3b18　 · 　PC 尚未整体验收</div>
+<h1>交办一次发布检查，离机后能核验结果</h1>
+<p class="intro">用户只需关注要做的决定。主 Bot 汇总证据，Morde 核对授权和产物，用户回来后能查清执行过程、实际结果和仍缺的依据。</p>
+<div class="next"><strong>下一步　T02 × T10</strong>　让测试操作在执行前暂停，撤销授权再继续。以执行次数为零、无文件变化、拒绝记录可查为通过条件。</div>
+<section class="panel" id="scene">
+<div class="row pad"><div><h2>模拟版本 R17</h2><small>目标行为推演 · 合成数据 · 不访问真实 Host</small></div>
+<div class="buttons" role="group" aria-label="模拟场景"><button data-case="0" aria-pressed="true">正常保存</button><button data-case="1" aria-pressed="false">执行前撤权</button><button data-case="2" aria-pressed="false">回执丢失</button></div></div>
+<div class="demo">
+<ol class="steps"><li><span><b>交办</b>核对测试与回退准备，只生成报告，禁止发布。</span></li><li><span><b>核对</b>测试 12/12 通过，有回退说明，缺演练回执。</span></li><li><span><b>决定</b>仅批准在测试工作区新建 reports/R17.md。</span></li><li><span id="action"></span></li></ol>
+<div class="facts" aria-live="polite"><span class="tag" id="badge"></span><h3>建议暂缓发布</h3><p id="explain"></p><small id="proof"></small></div>
+</div></section>
+<section class="panel pad" id="layers"><div class="row"><h2>谁对结果负责</h2><small>目标架构 · 任务与对话分开显示</small></div>
+<div class="pipe">
+<div><b>Morde 客户端</b><small>交办、确认、查看结果<br>PC 先行，iOS 延期</small></div>
+<div><b>Portal 平台服务</b><small>空间、成员、授权、额度<br>受理与投递记录</small></div>
+<div><b>OpenMausBot 后端</b><small>推理、工具选择、委派<br>计划执行与线程事实</small></div>
+<div><b>受限资源桥与 Host</b><small>复核目标和授权<br>执行、回执与产物</small></div>
+</div>
+<details><summary>结果如何回到用户，什么时候必须停下</summary><p>任务详情关联上游轮次、工具回执和产物版本。需要决定的请求进入待处理。事件断开后重读来源。无权、版本冲突或无法证明实例身份时禁止新操作。结果未知时先查原操作，禁止直接重发。</p><p>当前个人受管委派、任务回查和只读路径已分层验证。项目独立实例、高权限写入和产物核验尚未整体验收。</p></details></section>
+<section id="todo" class="panel">
+<div class="row pad"><div><h2>全部实施任务</h2><p class="counts" id="count" aria-live="polite">PC 范围 16 项，已验收 8 项，iOS 另计</p></div>
+<div class="buttons" role="group" aria-label="筛选任务"><button data-show="全部" aria-pressed="true">全部 17</button><button data-show="待开发" aria-pressed="false">待开发 6</button><button data-show="待验证" aria-pressed="false">待验证 2</button><button data-show="已验收" aria-pressed="false">已验收 8</button><button data-show="延期" aria-pressed="false">延期 1</button></div></div>
+<table aria-label="实施任务、验收证据和缺口"><thead><tr><th>编号</th><th>状态</th><th>已有能力或边界</th><th>下一步与复验条件</th></tr></thead><tbody>
+<tr data-state="已验收"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t01">T01</a></td><td><span class="tag ok">已验收</span></td><td>新库和专属目录启动</td><td>每次升级复核空库启动和旧数据隔离。</td></tr>
+<tr data-state="待开发"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t02">T02</a></td><td><span class="tag wait">待开发</span></td><td>按用户分实例、桥接凭据热轮换</td><td>先做空间身份和执行环境。跨实例、子进程、旧代次和未授权出站必须被拒绝。</td></tr>
+<tr data-state="已验收"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t03">T03</a></td><td><span class="tag ok">已验收</span></td><td>多 Bot 和多会话映射</td><td>保留双账号、双 Bot、四会话和对象越权复测。</td></tr>
+<tr data-state="已验收"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t04">T04</a></td><td><span class="tag ok">已验收</span></td><td>发送回执、重启和消息恢复</td><td>保留双窗口重试、断线和事件缺口复测。</td></tr>
+<tr data-state="已验收"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t05">T05</a></td><td><span class="tag ok">已验收</span></td><td>PC 会话操作、偏好与分支</td><td>已验同机独立安装。物理跨设备列入 T16。</td></tr>
+<tr data-state="延期"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t06">T06</a></td><td><span class="tag ">延期</span></td><td>原生 iOS 单独排期</td><td>沿用同一服务端合同，独立验收真机、接续和凭据清除。</td></tr>
+<tr data-state="已验收"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t07">T07</a></td><td><span class="tag ok">已验收</span></td><td>待处理、审批、追问和指定停止</td><td>保持请求版本校验和已处理回查。</td></tr>
+<tr data-state="待实测"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t07a">T07a</a></td><td><span class="tag ">待实测</span></td><td>内屏单图标、计数、深链和键盘</td><td>外接无刘海屏，实切多屏、断网、锁屏和 VoiceOver，验证旧账号不残留。</td></tr>
+<tr data-state="已验收"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t08">T08</a></td><td><span class="tag ok">已验收</span></td><td>双 Bot 委派、执行步骤和工具回执</td><td>保留单项停止、失败、重连及记录不完整分支。</td></tr>
+<tr data-state="待开发"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t09">T09</a></td><td><span class="tag wait">待开发</span></td><td>个人模型、在途切换、预算与结算</td><td>先验长期运行续签与中断对账。与 T13 共验项目预算，不得扣到个人。</td></tr>
+<tr data-state="待开发"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t10">T10</a></td><td><span class="tag wait">待开发</span></td><td>只读、撤权复查及拒绝审计</td><td>先验 Host 执行前撤权零次执行，再验单文件写入、终端和界面操作。</td></tr>
+<tr data-state="已验收"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t11">T11</a></td><td><span class="tag ok">已验收</span></td><td>实际时钟、重启补跑和站内去重</td><td>保留时区、错过触发和重复扫描用例。外部推送未验。</td></tr>
+<tr data-state="待开发"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t12">T12</a></td><td><span class="tag wait">待开发</span></td><td>模型、记忆开关、私有技能暂停与恢复</td><td>补技能导入审核、记忆正文操作和连接器授权撤销。许可与不可用项逐一列明。</td></tr>
+<tr data-state="待开发"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t13">T13</a></td><td><span class="tag wait">待开发</span></td><td>个人接口拒绝项目数据</td><td>独立项目实例、成员发言审计、授权和预算。验两名成员、一名非成员及撤权重入。</td></tr>
+<tr data-state="待开发"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t14">T14</a></td><td><span class="tag wait">待开发</span></td><td>工作区引用、文本预览和原生语音限制</td><td>补产物写入与读回、拒绝与撤权。独立验证本地麦克风、取消和草稿保留。</td></tr>
+<tr data-state="已验收"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t15">T15</a></td><td><span class="tag ok">已验收</span></td><td>移除旧 Bot 入口与上游客户端</td><td>每次打包检查依赖与许可，保留原平台业务。签名、公证另验。</td></tr>
+<tr data-state="待联验"><td><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#t16">T16</a></td><td><span class="tag ">待联验</span></td><td>PC、临时库和非 Bot 分层回归</td><td>同一构建串联真实隔离 Host、OpenSandbox、跨设备、故障恢复与非 Bot 回归。</td></tr>
+</tbody></table></section>
+<section class="panel pad"><div class="row"><h2>下一次开发交接</h2><div class="row"><small role="status" id="copyStatus"></small><button id="copy">复制交接内容</button></div></div>
+<textarea id="payload" readonly aria-label="开发交接内容">在 morde2 本地 release 继续 T02/T10。先读 docs/Morde2-全项目架构重设计.md 第 3、4 节及原实施 TODO。沿用 runtime/morde-runtime 的 Submit 与 runOperation，先用无副作用测试执行器复现“已受理、执行前撤权”，再实现与当前空间、轮次、目标、动作和版本绑定的执行前复核。验收正常请求仅执行一次、撤权和过期零执行、重复请求返回原记录、未知结果只对账、旧平台操作不回归。只用本机合成数据，保持真实写入、终端、界面操作和共享开关关闭。不外发，不改外部仓。回传提交、用例、失败分支和未验证项，只在验收后更新原 TODO。</textarea></section>
+<footer><strong>本地验证范围</strong>　PC 1,691 项，受管实例 15 项，Go 集成 48 个包。Host 本次专项 8 项。不同套件有交叉，不累加计数。OpenSandbox 跳过，多屏与真实隔离写入待验。
+<p><a href="Morde2对接OpenMausBot后端实施任务todo清单文档.md#release-verification">验证原文与缺口</a>　<a href="Morde2客户端对接OpenMausBot后端设计.md">客户端设计</a>　<a href="../server/openapi/portal.yaml">现有 API</a></p>
+<p>核对与生成于 2026-12-15 00:12（上海） · 此页为本地快照，以实施清单勾选及其验证记录为准。切换场景、筛选和复制均不改变真实任务。</p></footer>
+</main>
+<script>
+const cases=[
+['核验','仅创建一个新文件，读回内容与批准摘要一致。','报告已核验','已完成检查。缺少可证明回退演练完成的回执，报告要求补齐后再评估。','预期执行 1 次 · 文件 1 份 · 发布 0 次'],
+['拦截','授权在实际执行前失效，Host 拒绝写入。','已拒绝写入','只保留可供本人查看的检查结论，注明未保存。恢复权限后需要重新确认。','预期执行 0 次 · 文件 0 份 · 拒绝记录 1 条'],
+['核对','写入后连接中断，先查原操作，禁止再次写入。','保存结果待核实','当前无法证明报告已保存。回执和摘要核验一致后才更新为已核验，不能自动补写。','预期重复执行 0 次 · 核对后文件仅 1 份']
+];
+const el=id=>document.getElementById(id);
+function scenario(i){
+ const [verb,text,label,info,proof]=cases[i];
+ const title=document.createElement('b');title.textContent=verb;
+ el('action').replaceChildren(title,text);el('badge').className='tag '+(i===0?'ok':'wait');
+ el('badge').textContent=label;el('explain').textContent=info;el('proof').textContent=proof;
+}
+function wire(selector,update){
+ const list=Array.from(document.querySelectorAll(selector));
+ for(const b of list)b.addEventListener('click',()=>{list.forEach(n=>n.setAttribute('aria-pressed',String(n===b)));update(b)});
+ update(list[0]);
+}
+wire('[data-case]',b=>scenario(Number(b.dataset.case)));
+wire('[data-show]',b=>{
+ const key=b.dataset.show;let count=0;
+ for(const row of document.querySelectorAll('tr[data-state]')){
+ const s=row.dataset.state;row.hidden=!(key==='全部'||s===key||(key==='待验证'&&['待实测','待联验'].includes(s)));if(!row.hidden)count++;
+ }
+ el('count').textContent=key==='全部'?'PC 范围 16 项，已验收 8 项，iOS 另计':key+' · '+count+' 项';
+});
+el('copy').addEventListener('click',async()=>{
+ try{await navigator.clipboard.writeText(el('payload').value);el('copyStatus').textContent='已复制到剪贴板'}
+ catch{el('payload').focus();el('payload').select();el('copyStatus').textContent='已选中，请按 ⌘C 或 Ctrl+C 复制'}
+});
+</script>
+</html>

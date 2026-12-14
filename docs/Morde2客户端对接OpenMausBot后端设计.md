@@ -1,6 +1,6 @@
 # Morde2 客户端对接 OpenMausBot 后端设计
 
-**PC 设计与实现对照 · 2026-12-14**　[打开交互稿](Morde2-PC端功能设计稿.html#chat) · [实施清单与证据](Morde2对接OpenMausBot后端实施任务todo清单文档.md#pc-alignment) · [PC 主题样式](../web/portal/src/ice-cream-blue.css)
+**PC 设计与实现对照 · 2026-12-15**　[全项目架构](Morde2-全项目架构重设计.md) · [交付场景与缺口](Morde2对接OpenMausBot后端实施任务todo清单文档.md#delivery-plan) ·　[打开交互稿](Morde2-PC端功能设计稿.html#chat) · [实施清单与证据](Morde2对接OpenMausBot后端实施任务todo清单文档.md#pc-alignment) · [PC 主题样式](../web/portal/src/ice-cream-blue.css)
 
 **先看一个完整场景。** 在[对话](Morde2-PC端功能设计稿.html#chat)给 Morde 留一段草稿，切到研究助手再切回。在右侧打开「检查项目结构」并去处理。处理后从「任务」复查记录，再回关联对话。对话保留原文和各自草稿，待处理数减少，任务能否结束取决于新的执行记录。用顶部「预览场景」复位。所有操作只影响当前 HTML 的内存。
 
