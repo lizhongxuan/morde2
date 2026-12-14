@@ -1,0 +1,133 @@
+instance: cloudhost
+listen:
+  api: 127.0.0.1:7080
+  gateway: 127.0.0.1:7081
+  metrics: 127.0.0.1:7082
+http:
+  read_header_timeout: 10s
+  read_timeout: 60s
+  write_timeout: 60s
+  idle_timeout: 120s
+  shutdown_timeout: 30s
+  api_max_body_bytes: 1048576
+  mcp_max_body_bytes: 4194304
+domains:
+  scheme: ${CH_SCHEME}
+  portal: ${CH_PORTAL_DOMAIN}
+  host_suffix: ${CH_HOST_SUFFIX}
+  cookie_secure: ${CH_COOKIE_SECURE}
+database:
+  dsn: ${CH_DATABASE_DSN}
+  max_conns: 16
+security:
+  data_key_file: ${CH_DATA_KEY_FILE}
+  cookie_key_file: ${CH_COOKIE_KEY_FILE}
+  session_ttl: 12h
+  ticket_ttl: 60s
+  host_cookie_ttl: 8h
+  login_rate_limit: 5/min
+models:
+  allowed_hosts: [api.openai.com, api.deepseek.com, api.z.ai]
+  # Shared platform-account slots kept available for conversation routing, compaction, and terminal replies.
+  interactive_model_call_reserve: 1
+  # Optional trusted HTTP CONNECT proxy; leave unset for direct connections.
+  # proxy_url: http://127.0.0.1:7897
+  # Add one explicit, versioned rate per model before enabling project model calls.
+  project_rates: []
+  # Adaptive Task admission is opt-in and must stay disabled until its rollout gates pass.
+  output_budget_admission_enabled: false
+  # Shadow planning is observation-only and does not change the provider output cap.
+  # Add reviewed strategy fields and exact routes for shadow or later pilot admission.
+  output_budget_shadow:
+    enabled: false
+orchestrator:
+  profiles:
+    container:
+      base_url: ${CH_OSB_URL}
+      api_key: ${CH_OSB_API_KEY}
+      request_timeout: 30s
+      network_guard_path: ${CH_NETWORK_GUARD_PATH}
+templates:
+  dir: ${CH_TEMPLATE_DIR}
+  default: std-1c2g
+hosts:
+  ready_timeout: 3m
+  ready_poll_interval: 2s
+  runtime_portal_url: ${CH_HOST_RUNTIME_PORTAL_URL}
+capacity:
+  cpu_milli: 2000
+  mem_mib: 4096
+reconciler:
+  interval: 30s
+  renew_before: 10m
+  activity_flush_interval: 30s
+storage:
+  driver: docker
+  docker_host: ${CH_DOCKER_HOST}
+  docker_data_dir: ${CH_DOCKER_DATA_DIR}
+  min_free_bytes: ${CH_DOCKER_MIN_FREE_BYTES}
+cloud_dsh:
+  enabled: true
+  max_concurrent_routes: 16
+  max_concurrent_tasks: 4
+  max_concurrent_tasks_per_owner: 4
+  docker_host: unix:///run/morde-dsh-docker/docker.sock
+  image: ${CH_CLOUD_DSH_IMAGE}
+  node_path: /usr/local/bin/node
+  script_path: /opt/morde-cloud-runtime/bin.mjs
+  supervisor_id: morde-portal
+  supervisor_key_file: /etc/morde/dsh-supervisor.key
+  guardian_socket: /run/morde/dsh-guardian.sock
+  guardian_public_key_file: /etc/morde/dsh-guardian/attestation.pub
+  builtin_search:
+    enabled: true
+    node_path: /usr/bin/node
+    script_path: ${CH_BUILTIN_SEARCH_SCRIPT}
+    searxng_url: http://127.0.0.1:8189
+    max_concurrent: 4
+workspace_storage:
+  root_dir: ${CH_WORKSPACE_STORAGE_ROOT_DIR}
+  max_workspace_bytes: ${CH_WORKSPACE_MAX_BYTES}
+  max_owner_bytes: ${CH_WORKSPACE_OWNER_MAX_BYTES}
+  min_free_bytes: ${CH_WORKSPACE_MIN_FREE_BYTES}
+# Cloud DSH, search, Workspace sync, project upload, and live Host Workspace features default on.
+# Portal startup fails closed when the required runtime, guardian, pinned images, or isolated storage are missing.
+workspace_sync_node:
+  enabled: true
+  project_upload_enabled: true
+  agent_workspace_live_directory_source_enabled: true
+  agent_workspace_host_mount_enabled: true
+  data_root: ${CH_WORKSPACE_SYNC_DATA_ROOT_DIR}
+  image_digest: ${CH_WORKSPACE_SYNC_NODE_IMAGE_ID}
+  relay_image_digest: ${CH_WORKSPACE_SYNC_RELAY_IMAGE_ID}
+  relay_public_address: ${CH_WORKSPACE_SYNC_RELAY_PUBLIC_ADDRESS}
+  relay_bind_address: ${CH_WORKSPACE_SYNC_RELAY_BIND_ADDRESS}
+  relay_token: ${CH_WORKSPACE_SYNC_RELAY_TOKEN}
+  relay_state_root: ${CH_WORKSPACE_SYNC_RELAY_STATE_DIR}
+  state_root: ${CH_WORKSPACE_SYNC_NODE_STATE_DIR}
+  workspace_root: ${CH_WORKSPACE_SYNC_CURRENT_FILES_DIR}
+  quota_socket_root: /var/lib/morde-quota
+  relay_container_name: morde-syncthing-relay
+  protected_storage_roots:
+    - ${CH_POSTGRES_DATA_DIR}
+site_storage:
+  root_dir: ${CH_SITE_STORAGE_ROOT_DIR}
+  max_release_bytes: ${CH_SITE_STORAGE_MAX_RELEASE_BYTES}
+  max_owner_bytes: ${CH_SITE_STORAGE_MAX_OWNER_BYTES}
+  min_free_bytes: ${CH_SITE_STORAGE_MIN_FREE_BYTES}
+gateway:
+  workbench_dir: web/workbench/dist
+  upstream_cache_ttl: 30s
+  credential_cache_ttl: 10s
+  preview_port_min: 1024
+  preview_port_deny: [8080, 5900, 6080, 8091, 8100, 9222]
+  max_body_bytes: 104857600
+mcp:
+  enabled: true
+  max_output_bytes: 65536
+  screenshot_max_width: 1280
+portal_web:
+  dir: web/portal/dist
+log:
+  level: info
+  format: json

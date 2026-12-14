@@ -1,0 +1,12 @@
+id: std-1c2g
+name: 标准 1 核 2G
+description: 浏览器、终端和文件，适合轻量任务
+image: registry.local/cloudhost/host:arm64-local-20261106-runtime-portal-tls-profile-lock-sync-fix@sha256:b99d605ff72db580da2cf32da8405b1e879b1a46d9e75e9b34216d9c55670b7e
+entrypoint: ["/usr/local/bin/morde-host-entrypoint"]
+resources:
+  requests: {cpu: "1", memory: "2Gi"}
+  limits: {cpu: "1", memory: "2Gi"}
+workspace: {mountPath: /home/gem/workspace, size: 20Gi}
+lifecycle: {ttl: 8h, idleTimeout: 2h, onIdle: disabled}
+keepWorkspaceDefault: true
+isolation: container

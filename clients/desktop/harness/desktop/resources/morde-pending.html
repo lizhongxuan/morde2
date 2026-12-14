@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none';">
+  <title>Morde 待处理</title>
+  <link rel="stylesheet" href="morde-pending.css">
+</head>
+<body>
+  <main id="surface" class="surface is-collapsed">
+    <button id="launch" class="launch" type="button" aria-label="打开 Morde 待处理事项" aria-expanded="false">
+      <img src="morde-icon.png" alt="">
+      <span id="badge" class="badge" hidden></span>
+    </button>
+    <section id="panel" class="panel" aria-label="待处理事项" hidden>
+      <header class="panel-header">
+        <div class="panel-heading"><h1>待处理</h1><span id="count" class="count"></span></div>
+        <button id="close" class="close" type="button" aria-label="收起">×</button>
+      </header>
+      <p id="status" class="status" role="status" aria-live="polite">正在读取…</p>
+      <ul id="items" class="items" aria-label="待处理事项列表"></ul>
+      <button id="more" class="more" type="button" hidden></button>
+      <button id="retry" class="retry" type="button" hidden>重试</button>
+    </section>
+  </main>
+  <script src="morde-pending.js" defer></script>
+</body>
+</html>

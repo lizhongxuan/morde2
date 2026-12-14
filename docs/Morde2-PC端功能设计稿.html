@@ -1,0 +1,954 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Morde2 · PC 端功能设计预览</title>
+  <style>
+    :root{--ink:#334155;--muted:#94a3b8;--sub:#64748b;--line:#dbeafe;--surface:#fff;--blue:#60a5fa;--blue-deep:#2563eb;--soft:#eff6ff;--soft-strong:#dbeafe;--bg:#f8faff;--green:#18865e;--green-bg:#e5f8ef;--amber:#ad6a15;--amber-bg:#fff4dd;--red:#c5544e;--red-bg:#fff0ed;--shadow:0 12px 28px rgba(96,165,250,.13);font-family:"Yuanti SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--bg);font-size:14px}
+    *{box-sizing:border-box}body{margin:0;min-width:900px}button,input,textarea,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #bfdbfe;outline-offset:2px}button:disabled{cursor:not-allowed;opacity:.5}svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}.ico-sm{width:15px;height:15px}.ico-lg{width:22px;height:22px}.hidden{display:none!important}.muted{color:var(--muted)}.subtle{color:var(--sub)}.small{font-size:12px}.tiny{font-size:11px}.bold{font-weight:700}.nowrap{white-space:nowrap}.grow{flex:1}.row{display:flex;align-items:center;gap:10px}.between{display:flex;align-items:center;justify-content:space-between;gap:12px}.stack{display:grid;gap:12px}.divider{height:1px;background:#edf3fc}.ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.eyebrow{font-size:11px;letter-spacing:.05em;color:var(--muted);font-weight:700}.iconbtn{display:inline-grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:11px;color:var(--sub);background:transparent}.iconbtn:hover{background:var(--soft);color:var(--blue-deep)}.iconbtn.outline{border:1px solid var(--line);background:#fff}.btn{min-height:34px;padding:0 13px;border-radius:11px;border:1px solid var(--line);background:#fff;color:var(--sub);display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:12px;font-weight:650;white-space:nowrap}.btn:hover{border-color:#bfdbfe;color:var(--blue-deep);background:#f8fbff}.btn.primary{border-color:var(--blue);background:var(--blue);color:#fff;box-shadow:0 5px 14px rgba(96,165,250,.24)}.btn.primary:hover{background:#3b82f6}.btn.danger{color:var(--red);border-color:#ffd7d2}.btn.ghost{border-color:transparent;background:transparent}.pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:700;white-space:nowrap;color:var(--sub);background:#f3f6fa}.pill.blue{color:var(--blue-deep);background:#edf5ff}.pill.green{color:var(--green);background:var(--green-bg)}.pill.amber{color:var(--amber);background:var(--amber-bg)}.pill.red{color:var(--red);background:var(--red-bg)}.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;flex:none}.count{display:grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:#f5b962;color:#fff;font-size:10px;font-weight:800}
+    .app{display:grid;grid-template-columns:62px minmax(0,1fr);grid-template-rows:58px minmax(0,1fr);height:100vh;min-height:680px;background:#fff}.top{grid-column:1/-1;display:flex;align-items:center;border-bottom:1px solid var(--line);padding:0 20px;gap:15px;background:rgba(255,255,255,.96)}.top-logo{width:30px;height:30px;object-fit:cover;border-radius:9px}.brand-name{font-weight:800;letter-spacing:-.03em;font-size:16px}.crumb{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}.crumb strong{color:var(--ink)}.top-right{margin-left:auto;display:flex;align-items:center;gap:10px}.preview-tag{padding:6px 10px;border:1px solid #dbeafe;border-radius:99px;color:var(--sub);background:#f8fbff;font-size:11px}.account-avatar,.avatar{display:grid;place-items:center;flex:none;font-weight:800}.account-avatar{width:31px;height:31px;background:#e9eefb;color:#7182a6;border-radius:50%;font-size:12px}.app-rail{grid-row:2;display:flex;flex-direction:column;align-items:center;gap:5px;padding:13px 6px;background:var(--soft);border-right:1px solid var(--line);overflow-y:auto}.rail-btn{position:relative;width:47px;min-height:53px;border:0;border-radius:12px;background:transparent;color:#7f91a9;display:grid;justify-items:center;align-content:center;gap:3px;font-size:10px}.rail-btn svg{width:18px;height:18px}.rail-btn:hover,.rail-btn.active{background:var(--soft-strong);color:var(--blue-deep)}.rail-btn.active{font-weight:750}.rail-dot{position:absolute;right:6px;top:5px;min-width:15px;height:15px;border-radius:50%;background:#f5b962;color:white;font-size:9px;display:grid;place-items:center}.rail-spacer{flex:1;min-height:14px}.app-main{min-width:0;min-height:0;overflow:hidden}.workbench{height:100%;display:grid;grid-template-columns:235px minmax(350px,1fr) 322px;min-width:0}.thread-sidebar{min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--line);background:#f6faff;padding:20px 13px 14px}.side-heading{padding:0 5px 12px}.side-heading h2{margin:0;font-size:15px}.side-search{display:flex;align-items:center;gap:8px;border:1px solid #e4eefc;background:white;border-radius:11px;color:var(--muted);padding:8px 10px;margin-bottom:17px}.side-search input{width:100%;border:0;outline:0;background:transparent;font-size:12px;color:var(--ink)}.side-section-title{padding:0 7px;margin:3px 0 8px;display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:11px;font-weight:700}.bot-select{position:relative;margin-bottom:16px}.bot-select>button{width:100%;border:1px solid var(--line);border-radius:14px;background:white;padding:9px;display:flex;align-items:center;gap:9px;text-align:left;color:var(--ink)}.bot-select>button .name{min-width:0;flex:1}.bot-select strong,.bot-select small{display:block}.bot-select strong{font-size:12px}.bot-select small{margin-top:3px;color:var(--muted);font-size:10px}.avatar{border-radius:12px;color:#3163a5;background:#dbeafe;width:36px;height:36px;font-size:13px}.avatar.research{color:#548f7c;background:#e3f5ec}.avatar.code{color:#7762aa;background:#f0eafb}.avatar.user{color:#69768f;background:#e8edf9}.avatar.mini{width:27px;height:27px;border-radius:9px;font-size:10px}.pop{position:absolute;z-index:20;top:calc(100% + 6px);left:0;right:0;padding:6px;border:1px solid var(--line);border-radius:14px;background:#fff;box-shadow:var(--shadow)}.pop button{width:100%;border:0;background:transparent;border-radius:9px;padding:8px;display:flex;align-items:center;gap:8px;text-align:left;color:var(--ink);font-size:12px}.pop button:hover{background:var(--soft)}.threads{overflow:auto;min-height:0;flex:1}.thread-row{width:100%;border:0;border-radius:10px;background:transparent;padding:10px 9px;text-align:left;color:var(--sub);display:grid;gap:4px}.thread-row:hover{background:#eaf3ff}.thread-row.active{background:var(--soft-strong);color:var(--blue-deep)}.thread-row span:first-child{font-weight:650;font-size:12px}.thread-row small{font-size:10px;color:var(--muted)}.thread-bottom{padding:12px 6px 0;border-top:1px solid #e6effb}.thread-bottom button{width:100%;justify-content:center}
+    .chat-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:#fff}.chat-header{min-height:72px;padding:14px 24px;border-bottom:1px solid #edf3fc}.chat-header h1{font-size:15px;margin:0 0 5px}.chat-header p{font-size:11px;margin:0;color:var(--muted)}.chat-scroll{flex:1;min-height:0;overflow:auto;padding:24px 26px 12px}.chat-flow{max-width:720px;margin:auto}.date{text-align:center;color:#b1bed0;font-size:11px;margin-bottom:21px}.user-message{display:flex;justify-content:flex-end;margin-bottom:24px}.user-bubble{max-width:78%;background:#60a5fa;color:#fff;line-height:1.7;padding:12px 16px;border-radius:18px 18px 5px 18px;font-size:13px}.message-row{display:flex;align-items:flex-start;gap:10px;margin:0 0 19px}.message-content{max-width:calc(100% - 44px);min-width:0}.message-meta{color:var(--muted);font-size:11px;margin:1px 0 8px}.message-meta strong{color:#718096}.message-box{border:1px solid #e7f0fc;background:#fff;padding:14px 16px;border-radius:4px 17px 17px 17px;line-height:1.7;font-size:13px;box-shadow:0 5px 20px rgba(116,157,218,.06)}.message-box p{margin:0 0 9px}.message-box p:last-child{margin-bottom:0}.inline-progress{margin-top:11px;border:1px solid var(--line);border-radius:14px;padding:12px;background:#f9fcff}.progress-track{height:5px;border-radius:99px;background:#e6effb;overflow:hidden;margin:11px 0}.progress-fill{height:100%;width:62%;background:#83b8fa;border-radius:99px}.mini-people{display:flex;gap:5px}.approval{margin-top:12px;padding:15px;border-radius:14px;border:1px solid #f9e3b9;background:#fffaf1}.approval h3{font-size:13px;margin:0}.approval p{font-size:12px;color:#786d5e;line-height:1.6;margin:8px 0}.approval .buttons{display:flex;gap:8px;margin-top:10px}.composer-wrap{padding:10px 26px 17px;background:#fff}.composer{max-width:720px;margin:auto;border:1.5px solid #bfdbfe;border-radius:20px;background:#fff;padding:12px 13px 9px;box-shadow:var(--shadow)}.composer textarea{width:100%;height:38px;resize:none;border:0;outline:none;color:var(--ink);font-size:13px}.composer textarea::placeholder{color:#a9b7c9}.composer-footer{display:flex;align-items:center;gap:4px}.composer-footer .iconbtn{width:30px;height:30px}.send{margin-left:auto;width:32px;height:32px;border:0;background:var(--blue);color:#fff;border-radius:50%;display:grid;place-items:center}.composer-note{max-width:720px;margin:8px auto 0;color:#a4b4c9;font-size:10px}.panel{background:#fbfdff;border-left:1px solid var(--line);min-width:0;min-height:0;display:flex;flex-direction:column}.panel-head{min-height:72px;padding:15px 17px;border-bottom:1px solid #edf3fc}.panel-head strong{font-size:13px}.panel-tabs,.tabs{display:flex;gap:4px}.panel-tabs{padding:12px 12px 0}.tab{border:0;background:transparent;color:var(--muted);padding:8px 11px;border-radius:10px;font-size:12px;white-space:nowrap}.tab:hover{background:#f1f7ff;color:var(--blue-deep)}.tab.active{background:#e5f1ff;color:var(--blue-deep);font-weight:700}.panel-body{overflow:auto;padding:16px;display:grid;align-content:start;gap:14px}.panel-card,.card{border:1px solid #e5effc;background:#fff;border-radius:16px;box-shadow:0 5px 18px rgba(96,165,250,.04)}.panel-card{padding:14px}.panel-card h3{font-size:12px;margin:0 0 7px}.panel-card p{font-size:11px;color:var(--sub);line-height:1.6;margin:5px 0}.step-list{display:grid;gap:0;margin-top:12px}.step{display:grid;grid-template-columns:20px 1fr;gap:8px;position:relative;padding-bottom:13px}.step:last-child{padding-bottom:0}.step:before{content:"";position:absolute;left:8px;top:18px;bottom:0;border-left:1px solid #deebfb}.step:last-child:before{display:none}.step-icon{position:relative;z-index:1;width:17px;height:17px;border-radius:50%;display:grid;place-items:center;background:#e6f5ef;color:var(--green);font-size:10px}.step-icon.running{background:#e6f1ff;color:var(--blue-deep)}.step-icon.wait{background:#fff2d8;color:var(--amber)}.step strong{font-size:11px}.step small{display:block;color:var(--muted);font-size:10px;margin-top:3px}.empty{padding:30px 15px;text-align:center;color:var(--muted);font-size:12px;line-height:1.8}
+    .page{height:100%;overflow:auto;background:var(--bg)}.page-inner{max-width:1180px;margin:0 auto;padding:30px 36px 50px}.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:23px}.page-head h1{font-size:22px;letter-spacing:-.03em;margin:0 0 7px}.page-head p{font-size:12px;color:var(--muted);margin:0;line-height:1.6}.page-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:21px}.page-tabs .tab{padding:11px 15px;border-radius:10px 10px 0 0}.page-tabs .tab.active{box-shadow:inset 0 -2px var(--blue)}.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{padding:18px}.card h2,.card h3{margin:0;font-size:14px}.card p{color:var(--sub);font-size:12px;line-height:1.7;margin:8px 0}.card-foot{display:flex;align-items:center;gap:8px;margin-top:15px;padding-top:13px;border-top:1px solid #f0f5fc}.card-foot .btn{margin-left:auto}.section-label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:25px 0 13px}.section-label h2{margin:0;font-size:14px}.summary-row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:22px}.summary-card{border:1px solid var(--line);border-radius:15px;background:white;padding:15px 17px}.summary-card span{color:var(--muted);font-size:11px}.summary-card strong{display:block;font-size:20px;margin-top:7px}.summary-card small{font-size:11px;color:var(--sub);font-weight:400}.split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px}.list-card{padding:0;overflow:hidden}.list-row{padding:16px 18px;display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid #eef4fc}.list-row:last-child{border-bottom:0}.list-row .content{min-width:0;flex:1}.list-row h3{font-size:12px;margin:0 0 5px}.list-row p{font-size:11px;line-height:1.65;margin:0;color:var(--sub)}.list-row .meta{color:var(--muted);font-size:10px;margin-top:7px}.list-icon{width:35px;height:35px;border-radius:12px;background:#edf5ff;color:#6798de;display:grid;place-items:center;flex:none}.list-icon.amber{background:var(--amber-bg);color:var(--amber)}.list-icon.green{background:var(--green-bg);color:var(--green)}.callout{border:1px solid #dbeafe;border-radius:14px;background:#f1f7ff;color:#6381a6;padding:12px 14px;font-size:11px;line-height:1.7}.property{display:grid;grid-template-columns:108px 1fr;gap:10px;padding:11px 0;border-bottom:1px solid #f1f5fb;font-size:12px}.property:last-child{border-bottom:0}.property>span:first-child{color:var(--muted)}.switch{width:35px;height:20px;border-radius:99px;border:0;background:#d7e2f0;padding:2px;flex:none}.switch:after{content:"";display:block;width:16px;height:16px;background:white;border-radius:50%;box-shadow:0 1px 3px #a9bbce;transition:transform .15s}.switch.on{background:#78aefa}.switch.on:after{transform:translateX(15px)}.form-label{display:grid;gap:7px;font-size:12px;font-weight:650;color:var(--sub)}.input{width:100%;min-height:38px;border:1px solid var(--line);border-radius:10px;padding:9px 11px;color:var(--ink);background:white}.input:focus{border-color:var(--blue)}textarea.input{resize:vertical;min-height:78px}.checks{display:grid;gap:8px}.check-row{display:flex;align-items:flex-start;gap:9px;padding:11px;border:1px solid #edf2fa;border-radius:11px}.check-row input{accent-color:var(--blue);margin-top:2px}.check-row strong{font-size:12px}.check-row small{display:block;margin-top:4px;color:var(--muted);font-size:10px}.data-table{width:100%;border-collapse:collapse;font-size:12px}.data-table th,.data-table td{padding:13px 15px;text-align:left;border-bottom:1px solid #f0f5fc}.data-table th{color:var(--muted);font-size:11px;font-weight:600;background:#fbfdff}.data-table tr:last-child td{border-bottom:0}.data-table td small{display:block;color:var(--muted);font-size:10px;margin-top:4px}.detail-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px}.side-card button{border:0;background:transparent;color:var(--sub);width:100%;text-align:left;padding:11px;border-radius:10px;font-size:12px}.side-card button.active{background:var(--soft-strong);color:var(--blue-deep);font-weight:700}.side-card button:hover{background:var(--soft)}
+    .modal-wrap{position:fixed;inset:0;z-index:50;background:rgba(34,52,76,.25);display:grid;place-items:center;padding:22px}.modal{width:min(540px,100%);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:22px;background:white;box-shadow:0 24px 70px rgba(42,76,120,.24)}.modal.wide{width:min(700px,100%)}.modal-header{padding:20px 22px;border-bottom:1px solid #edf3fc}.modal-header h2{font-size:16px;margin:0 0 5px}.modal-header p{font-size:11px;color:var(--muted);margin:0}.modal-body{padding:19px 22px;overflow:auto;display:grid;gap:15px}.modal-footer{padding:14px 22px;border-top:1px solid #edf3fc;display:flex;align-items:center;justify-content:flex-end;gap:8px}.toast{position:fixed;z-index:80;right:24px;bottom:24px;border:1px solid var(--line);background:#fff;border-radius:12px;box-shadow:var(--shadow);padding:11px 15px;color:var(--sub);font-size:12px;max-width:360px}.guide-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.guide-link{border:1px solid var(--line);border-radius:12px;background:#fbfdff;color:var(--ink);padding:12px;text-align:left}.guide-link strong{display:block;font-size:12px}.guide-link small{display:block;color:var(--muted);font-size:10px;margin-top:5px;line-height:1.5}@media(max-width:1250px){.workbench{grid-template-columns:210px minmax(330px,1fr) 285px}.page-inner{padding-inline:25px}.panel-body{padding:12px}.chat-scroll{padding-inline:20px}.split{grid-template-columns:minmax(0,1fr) 280px}}
+    /* Shared sizing, boundaries and desktop layout. */
+    :root { --line: #d9e6f6; --muted: #71849c; --sub: #536981; }
+    html, body { width: 100%; height: 100%; }
+    body { min-width: 0; overflow: hidden; -webkit-font-smoothing: antialiased; }
+    button, input, select, textarea { min-width: 0; }
+    button { -webkit-tap-highlight-color: transparent; }
+    .app { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+    .top, .app-main, .workbench, .chat-main, .panel, .thread-sidebar { min-width: 0; min-height: 0; }
+    .top { gap: 12px; padding-inline: 18px; }
+    .top-right { min-width: 0; gap: 8px; }
+    .preview-tag { flex: none; color: #60758e; background: #f6faff; }
+    .crumb { min-width: 0; white-space: nowrap; }
+    .crumb strong { overflow: hidden; text-overflow: ellipsis; }
+    .iconbtn { width: 36px; height: 36px; flex: none; }
+    .btn { min-height: 36px; padding: 0 14px; border-color: #d7e4f3; color: #475d76; border-radius: 11px; line-height: 1.35; }
+    .btn.primary { border-color: #60a5fa; color: #fff; }
+    .btn.ghost { border-color: transparent; }
+    .btn svg, .iconbtn svg { pointer-events: none; }
+    .rail-btn { flex: 0 0 53px; }
+    .rail-btn span:not(.rail-dot) { line-height: 1.1; }
+    .app-main { position: relative; }
+    .workbench { position: relative; grid-template-columns: 235px minmax(0, 1fr) 322px; overflow: hidden; }
+    .workbench.panel-closed { grid-template-columns: 235px minmax(0, 1fr); }
+    .workbench.panel-closed .panel { display: none; }
+    .thread-sidebar { overflow: hidden; }
+    .side-heading h2 { font-size: 16px; }
+    .side-search { min-height: 38px; }
+    .side-search input { flex: 1; width: auto; min-width: 0; }
+    .side-section-title, .thread-row small, .bot-select small { font-size: 11px; }
+    .thread-row span:first-child, .bot-select strong { font-size: 13px; }
+    .threads { overflow-y: auto; overscroll-behavior: contain; }
+    .chat-header { flex: none; gap: 12px; }
+    .chat-header > .grow { min-width: 0; flex: 1 1 0; }
+    .chat-header h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+    .chat-header p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+    .chat-actions { flex: none; gap: 6px; }
+    .chat-actions .btn { padding-inline: 11px; }
+    .workspace-toggle[aria-expanded="true"] { color: #2563eb; border-color: #c9dffb; background: #f1f7ff; }
+    .sidebar-toggle { display: none; }
+    .chat-scroll, .panel-body, .page, .modal-body { overscroll-behavior: contain; }
+    .chat-scroll { overflow-x: hidden; }
+    .chat-flow, .message-content, .message-box, .user-bubble, .panel-card, .card, .callout { min-width: 0; overflow-wrap: anywhere; }
+    .message-box { border-color: #dce9f8; border-radius: 17px 17px 17px 6px; line-height: 1.75; }
+    .user-bubble { line-height: 1.75; }
+    .approval .buttons, .card-foot { flex-wrap: wrap; }
+    .card-foot .btn { margin-left: 0; }
+    .card-foot .btn:last-child { margin-left: auto; }
+    .inline-progress .between { flex-wrap: wrap; }
+    .composer-wrap { flex: none; }
+    .composer { border-width: 1px; border-radius: 18px; box-shadow: 0 8px 24px rgba(74, 131, 203, .11); }
+    .composer:focus-within, .side-search:focus-within { border-color: #7cb3f4; box-shadow: 0 0 0 3px rgba(96, 165, 250, .16); }
+    .composer textarea { display: block; min-height: 42px; line-height: 1.6; }
+    .composer-footer { min-width: 0; }
+    .composer-footer .btn { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+    .composer-note { display: flex; align-items: center; gap: 5px; line-height: 1.4; }
+    .send { flex: 0 0 34px; width: 34px; height: 34px; }
+    .panel { overflow: hidden; }
+    .panel-head { flex: none; }
+    .panel-head .panel-close { display: none; }
+    .panel-tabs { flex: none; overflow-x: auto; }
+    .panel-body { min-height: 0; overflow: auto; }
+    .panel-card, .card { border-color: #dde9f7; border-radius: 16px; }
+    .panel-card h3, .list-row h3 { line-height: 1.45; }
+    .panel-card p, .list-row p, .card p { line-height: 1.65; }
+    .drawer-scrim { display: none; }
+    .stack { align-content: start; }
+    .page { min-width: 0; overflow: auto; }
+    .page-inner { min-width: 0; }
+    .page-tabs { max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+    .page-tabs .tab { flex: none; }
+    .grid2 > *, .grid3 > *, .summary-row > *, .split > *, .detail-layout > * { min-width: 0; }
+    .list-row { min-width: 0; }
+    .list-row .content { overflow-wrap: anywhere; }
+    .list-card:has(.data-table) { overflow-x: auto; }
+    .data-table { min-width: 630px; }
+    .property > * { min-width: 0; overflow-wrap: anywhere; }
+    .form-label { min-width: 0; line-height: 1.45; }
+    .input { min-width: 0; min-height: 40px; border-color: #cfdff1; border-radius: 10px; line-height: 1.5; }
+    select.input { appearance: none; padding-right: 34px; background-image: linear-gradient(45deg, transparent 50%, #71849c 50%), linear-gradient(135deg, #71849c 50%, transparent 50%); background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+    .row > .input, .row > label { min-width: 0; }
+    .row > .input { flex: 1 1 auto; }
+    .input::placeholder, .side-search input::placeholder { color: #8295ab; opacity: 1; }
+    .check-row { min-width: 0; align-items: flex-start; border-color: #e1eaf6; }
+    .check-row input { width: 16px; height: 16px; flex: none; }
+    .check-row > span { min-width: 0; overflow-wrap: anywhere; }
+    .switch { min-width: 35px; }
+    .modal-wrap { padding: 16px; }
+    .modal { max-height: min(88vh, 850px); max-height: min(88dvh, 850px); }
+    .modal-header, .modal-footer { flex: none; }
+    .modal-header > div { min-width: 0; }
+    .modal-header h2, .modal-header p { overflow-wrap: anywhere; }
+    .modal-body { min-height: 0; overflow: auto; }
+    .modal-footer { flex-wrap: wrap; }
+    .toast { max-width: min(360px, calc(100vw - 32px)); }
+    @media (max-width: 980px) {
+      .workbench, .workbench.panel-closed { grid-template-columns: 205px minmax(0, 1fr); }
+      .workbench .panel { position: absolute; z-index: 22; top: 0; right: 0; bottom: 0; width: min(350px, 100%); display: none; box-shadow: -12px 0 36px rgba(45, 79, 116, .15); }
+      .workbench.panel-open .panel { display: flex; }
+      .workbench.panel-open .drawer-scrim { position: absolute; z-index: 21; inset: 0; display: block; border: 0; border-radius: 0; background: rgba(42, 62, 85, .18); }
+      .panel-head .panel-close { display: inline-grid; }
+      .split { grid-template-columns: minmax(0, 1fr) 270px; }
+    }
+    @media (max-width: 900px) {
+      .page-inner { padding: 26px 24px 40px; }
+      .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .split { grid-template-columns: minmax(0, 1fr); }
+      .split > .stack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .chat-header { padding-inline: 18px; }
+      .chat-scroll { padding-inline: 18px; }
+      .composer-wrap { padding-inline: 18px; }
+    }
+    @media (max-width: 720px) {
+      .app { grid-template-columns: 58px minmax(0, 1fr); grid-template-rows: 56px minmax(0, 1fr); }
+      .top { padding-inline: 12px; }
+      .workbench, .workbench.panel-closed { grid-template-columns: minmax(0, 1fr); }
+      .thread-sidebar { position: absolute; z-index: 24; top: 0; bottom: 0; left: 0; width: min(260px, 100%); display: none; box-shadow: 12px 0 36px rgba(45, 79, 116, .15); }
+      .workbench.sidebar-open .thread-sidebar { display: flex; }
+      .workbench.sidebar-open .drawer-scrim { position: absolute; z-index: 21; inset: 0; display: block; border: 0; border-radius: 0; background: rgba(42, 62, 85, .18); }
+      .sidebar-toggle { display: inline-grid; }
+      .chat-header { min-height: 66px; padding-block: 10px; }
+      .page-inner { padding: 22px 18px 32px; }
+      .detail-layout { grid-template-columns: minmax(0, 1fr); }
+      .side-card { display: flex; gap: 4px; align-items: center; overflow-x: auto; padding: 10px; }
+      .side-card > .row { flex: none; padding: 0 8px 0 0 !important; }
+      .side-card button { width: auto; flex: none; white-space: nowrap; }
+      .grid2, .grid3 { grid-template-columns: minmax(0, 1fr); }
+      .summary-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .split > .stack { grid-template-columns: minmax(0, 1fr); }
+      .page-head { flex-wrap: wrap; }
+      .list-row { flex-wrap: wrap; }
+      .list-row .content { flex: 1 1 65%; }
+      .data-table { min-width: 0; display: block; }
+      .data-table thead { display: none; }
+      .data-table tbody, .data-table tr, .data-table td { display: block; width: 100%; }
+      .data-table tr { padding: 13px 16px; border-bottom: 1px solid #eaf1fa; }
+      .data-table tr:last-child { border-bottom: 0; }
+      .data-table td { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border: 0; }
+      .data-table td::before { content: attr(data-label); flex: none; color: var(--muted); font-size: 11px; }
+      .data-table td:first-child { display: block; padding-bottom: 10px; }
+      .data-table td:first-child::before { display: none; }
+      .data-table td:last-child .row { flex-wrap: wrap; justify-content: flex-end; }
+    }
+    @media (max-width: 500px) {
+      .brand-name, .crumb, .preview-tag { display: none; }
+      .top-right { gap: 5px; }
+      .top-logo { width: 32px; height: 32px; }
+      .chat-header { padding-inline: 12px; }
+      .chat-actions .btn { width: 36px; min-width: 36px; padding: 0; }
+      .chat-actions .btn .action-label { display: none; }
+      .chat-scroll { padding: 18px 12px 10px; }
+      .composer-wrap { padding: 8px 12px 12px; }
+      .composer { padding: 10px; }
+      .user-bubble { max-width: 90%; }
+      .message-row { gap: 7px; }
+      .message-content { max-width: calc(100% - 43px); }
+      .approval { padding: 12px; }
+      .page-inner { padding: 19px 13px 28px; }
+      .summary-row { grid-template-columns: minmax(0, 1fr); }
+      .page-head > .row, .approval .buttons, .page .card .row { flex-wrap: wrap; }
+      .page .card .row:has(> .input) > .input { flex-basis: 100%; }
+      .page-tabs { flex-wrap: wrap; gap: 6px; overflow: visible; border-bottom: 0; }
+      .page-tabs .tab { padding: 9px 11px; border: 1px solid #e0eaf7; border-radius: 10px; background: #fff; }
+      .page-tabs .tab.active { border-color: #c9defa; background: #e5f1ff; box-shadow: none; }
+      .side-card { flex-wrap: wrap; overflow: visible; }
+      .side-card > .row { width: 100%; padding-bottom: 8px !important; }
+      .guide-grid { grid-template-columns: minmax(0, 1fr); }
+      .modal-header { padding: 16px; }
+      .modal-body { padding: 16px; }
+      .modal-footer { padding: 12px 16px; }
+      .property { grid-template-columns: 86px minmax(0, 1fr); }
+    }
+
+    /* Product hierarchy: work queue, contextual menus and scoped permissions. */
+    .thread-pin { width:12px; height:12px; vertical-align:-2px; margin-right:4px; }
+    .preview-short { display:none; }
+    .thread-bottom .archive-list { margin-bottom: 8px; justify-content: flex-start; color: var(--sub); }
+    .thread-menu-wrap { position: relative; flex: none; }
+    .thread-actions-pop { position:absolute; z-index:30; top:calc(100% + 7px); right:0; width:224px; padding:6px; border:1px solid var(--line); border-radius:14px; background:#fff; box-shadow:0 14px 36px rgba(42,76,120,.16); }
+    .thread-actions-pop button { width:100%; display:flex; align-items:center; gap:10px; text-align:left; padding:10px; color:var(--ink); background:transparent; border:0; border-radius:9px; font-size:12px; }
+    .thread-actions-pop button:hover, .thread-actions-pop button:focus-visible { background:var(--soft); color:var(--blue-deep); }
+    .menu-divider { height:1px; background:#eaf0f8; margin:5px 6px; }
+    .modal.compact { width:min(430px,100%); }
+    .chat-search { display:flex; flex:none; align-items:center; gap:9px; padding:9px 24px; border-bottom:1px solid #eaf1fa; background:#fbfdff; }
+    .chat-search-input { display:flex; align-items:center; gap:7px; flex:1; min-width:0; color:var(--sub); }
+    .chat-search-input input { width:100%; min-height:34px; border:0; outline:0; background:transparent; color:var(--ink); }
+    .chat-search-count, #chat-search-count { color:var(--sub); font-size:11px; white-space:nowrap; }
+    .search-hit { box-shadow:0 0 0 2px #b9d8ff; }
+    .search-current { box-shadow:0 0 0 3px #60a5fa; }
+    .archived-banner, .branch-notice { border:1px solid #d9e8f9; border-radius:12px; background:#f5faff; color:var(--sub); font-size:12px; line-height:1.6; }
+    .archived-banner { max-width:720px; margin:auto; padding:12px; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+    .branch-notice { margin-bottom:20px; padding:10px 12px; }
+    .bot-list-heading { margin-top:0; }
+    .computer-card { display:flex; flex-direction:column; }
+    .resource-facts { display:grid; gap:10px; margin:18px 0; padding:14px 0; border-top:1px solid #edf3fa; border-bottom:1px solid #edf3fa; }
+    .resource-facts div { display:flex; justify-content:space-between; gap:12px; font-size:12px; }
+    .resource-facts span { color:var(--muted); }
+    .resource-facts strong { font-weight:650; }
+    .resource-actions { margin-top:auto; flex-wrap:wrap; }
+    .inbox-page { max-width:1180px; }
+    .inbox-item-type.amber { color:var(--amber); }
+    .inbox-scope dt { color:var(--muted); font-size:11px; }
+    .inbox-scope dd { margin:7px 0 0; color:var(--ink); font-size:12px; font-weight:650; overflow-wrap:anywhere; }
+    .inbox-hint { padding:10px 12px; border-radius:10px; background:#f3f8ff; color:var(--sub); font-size:11px; line-height:1.6; }
+    .inbox-actions { display:flex; flex-wrap:wrap; align-items:center; gap:9px; padding-top:22px; }
+    .chat-answer { margin-top:14px; }
+    .chat-answer .inbox-actions { padding-top:14px; }
+    .answer-choices { display:flex; flex-wrap:wrap; gap:8px; padding:0; margin:0; border:0; }
+    .answer-choices legend { margin-bottom:9px; color:var(--sub); font-size:12px; font-weight:650; }
+    .answer-option { display:flex; align-items:center; gap:6px; min-height:36px; padding:7px 11px; border:1px solid #d5e4f5; border-radius:10px; color:var(--sub); font-size:12px; cursor:pointer; }
+    .answer-option.selected { border-color:#78aff4; color:#2563eb; background:#edf5ff; }
+    .answer-option input { margin:0; accent-color:#3b82f6; }
+    .custom-answer { display:grid; margin-top:19px; max-width:460px; }
+    @media(max-width:720px) { .chat-search { padding-inline:12px; } }
+    @media(max-width:500px) { .preview-tag { display:inline-flex; padding:5px 7px; } .preview-full { display:none; } .preview-short { display:inline; } .chat-search { gap:4px; } .chat-search .btn { padding-inline:8px; } #chat-search-count { display:none; } .thread-actions-pop { width:210px; } }
+
+    /* macOS notch: a local design simulation, not an actual desktop window. */
+    .notch-pref-desc { display:block; margin-top:4px; color:var(--muted); font-size:11px; line-height:1.5; }
+    .notch-demo { position:fixed; inset:0; z-index:45; overflow:hidden; color:#273b52; background:radial-gradient(ellipse at 70% 20%,rgba(255,244,234,.78),transparent 43%),radial-gradient(ellipse at 15% 72%,rgba(101,157,223,.38),transparent 48%),linear-gradient(140deg,#d7e8f7 0%,#b8cfe6 48%,#e5dbe3 100%); }
+    .mac-preview-bar { position:absolute; inset:0 0 auto; height:32px; display:flex; align-items:center; gap:17px; padding:0 18px; color:#26394f; background:rgba(237,244,251,.72); backdrop-filter:blur(20px); font-size:12px; font-weight:600; }
+    .mac-apple { font-size:13px; color:#425971; }
+    .mac-menu-strong { font-weight:750; }
+    .mac-bar-spacer { flex:1; }
+    .notch-hardware { position:absolute; left:50%; top:0; transform:translateX(-50%); width:164px; height:30px; border-radius:0 0 12px 12px; background:#111317; box-shadow:0 2px 3px rgba(0,0,0,.13); z-index:1; }
+    .notch-hardware span { position:absolute; top:9px; left:calc(50% - 4px); width:8px; height:8px; border:2px solid #1d252e; border-radius:50%; background:#111820; }
+    .notch-anchor { position:absolute; left:calc(50% - 89px); top:2px; transform:translateX(-100%); z-index:2; }
+    .notch-indicator { position:relative; width:28px; height:28px; display:grid; place-items:center; padding:3px; border:0; border-radius:7px; background:transparent; }
+    .notch-indicator:hover { background:rgba(84,117,154,.16); }
+    .notch-indicator img { width:22px; height:22px; object-fit:cover; border-radius:6px; }
+    .notch-count.offline { color:#536981; background:#dce6f2; }
+    .notch-count { position:absolute; right:-3px; top:0; min-width:13px; height:13px; display:grid; place-items:center; padding:0 3px; border-radius:99px; color:#fff; background:#e68e39; border:1px solid #fff; font-size:8px; line-height:1; font-weight:800; }
+    .notch-pop { position:absolute; top:35px; left:117px; transform:translateX(-50%); width:min(384px,calc(100vw - 28px)); overflow:hidden; border:1px solid rgba(220,234,249,.95); border-radius:19px; background:rgba(255,255,255,.97); color:var(--ink); box-shadow:0 18px 50px rgba(37,58,88,.22),0 2px 8px rgba(37,58,88,.08); }
+    .notch-pop-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:18px 18px 14px; }
+    .notch-pop-head strong { display:block; font-size:15px; }
+    .notch-pop-head span { display:block; margin-top:4px; color:var(--muted); font-size:11px; }
+    .notch-pop-link,.notch-view-all { display:inline-flex; align-items:center; gap:3px; padding:4px 0; border:0; color:#3478c9; background:transparent; font-size:11px; font-weight:700; }
+    .notch-items { max-height:min(46vh,340px); overflow:auto; padding:0 9px; }
+    .notch-item { width:100%; display:flex; align-items:flex-start; gap:10px; padding:11px 9px; border:0; border-radius:11px; background:transparent; color:var(--ink); text-align:left; }
+    .notch-item:hover { background:#f2f7fe; }
+    .notch-item > svg:last-child { align-self:center; color:#a2b3c6; }
+    .notch-item-icon { width:32px; height:32px; display:grid; place-items:center; flex:none; border-radius:10px; color:#4c89dd; background:#eaf3ff; }
+    .notch-item-icon.amber { color:#b97920; background:#fff1db; }
+    .notch-item-text { display:grid; gap:5px; flex:1; min-width:0; }
+    .notch-item-text strong { font-size:12px; line-height:1.35; }
+    .notch-item-text small { color:var(--sub); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .notch-item-text em { color:var(--muted); font-size:10px; font-style:normal; }
+    .notch-pop-foot { display:flex; justify-content:center; margin:7px 18px 0; padding:10px 0 13px; border-top:1px solid #edf2f8; }
+    .notch-empty { min-height:135px; display:grid; place-content:center; justify-items:center; gap:8px; padding:18px; color:var(--muted); font-size:11px; text-align:center; }
+    .notch-empty svg { color:#63ad8f; }
+    .notch-empty.notch-offline svg { color:#a5875e; }
+    .notch-empty strong { color:var(--ink); font-size:13px; }
+    .notch-demo-note { position:absolute; left:50%; bottom:38px; transform:translateX(-50%); width:min(440px,calc(100vw - 28px)); padding:16px 18px; border:1px solid rgba(255,255,255,.78); border-radius:17px; background:rgba(255,255,255,.79); box-shadow:0 12px 32px rgba(56,80,109,.13); backdrop-filter:blur(16px); }
+    .notch-note-heading,.notch-note-footer { display:flex; align-items:center; gap:9px; }
+    .notch-note-heading strong { font-size:14px; }
+    .notch-note-tag { padding:4px 7px; border-radius:7px; color:#3676c5; background:#e8f2ff; font-size:10px; font-weight:750; }
+    .notch-demo-note p { margin:10px 0 12px; color:#596f86; font-size:12px; line-height:1.6; }
+    .notch-note-footer { justify-content:space-between; flex-wrap:wrap; gap:6px; }
+    .notch-note-actions { display:flex; align-items:center; gap:5px; }
+    .notch-note-footer span { color:#71849c; font-size:10px; }
+    .notch-disabled { position:absolute; top:43px; left:50%; transform:translateX(-50%); display:flex; gap:8px; align-items:center; padding:10px 12px; border-radius:11px; white-space:nowrap; background:rgba(255,255,255,.9); color:var(--sub); font-size:11px; }
+    .notch-disabled button { border:0; padding:0; background:transparent; color:var(--blue-deep); font-weight:700; }
+    @media(max-width:700px) { .mac-menu-extra { display:none; } }
+    @media(max-height:600px) { .notch-demo-note { bottom:10px; padding:10px 12px; } .notch-demo-note p { margin:7px 0; } .notch-items { max-height:35vh; } }
+    @media(max-height:600px) and (max-width:400px) { .notch-demo-note p, .notch-note-footer > span { display:none; } .notch-note-footer { justify-content:flex-end; } }
+
+    /* Compact PC density: keep essential information, reduce nested cards and whitespace. */
+    .chat-header { min-height:60px; padding-block:10px; }
+    .chat-scroll { padding:16px 22px 10px; }
+    .chat-flow { max-width:760px; }
+    .date { margin-bottom:14px; }
+    .user-message { margin-bottom:17px; }
+    .user-bubble { padding:9px 12px; line-height:1.6; border-radius:14px 14px 4px 14px; }
+    .message-row { gap:9px; margin-bottom:15px; }
+    .chat-flow > .message-row > .avatar { width:30px; height:30px; border-radius:10px; }
+    .message-content { max-width:calc(100% - 39px); }
+    .message-meta { margin-bottom:5px; }
+    .message-box { padding:2px 0; border:0; border-radius:0; background:transparent; box-shadow:none; line-height:1.6; }
+    .inline-progress { display:flex; align-items:center; gap:9px; margin-top:9px; padding:7px 10px; border-radius:10px; }
+    .task-mark { display:grid; place-items:center; width:25px; height:25px; flex:none; color:#4d8bcf; background:#e7f2ff; border-radius:8px; }
+    .task-copy { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 10px; flex:1; min-width:0; }
+    .task-copy strong { font-size:12px; }
+    .task-copy small { color:var(--sub); font-size:11px; }
+    .inline-progress .btn { min-height:30px; padding-inline:8px; }
+    .approval { margin-top:8px; padding:10px 12px; border-radius:10px; }
+    .approval-head { display:flex; align-items:center; gap:7px; }
+    .approval-head h3 { flex:1; min-width:0; font-size:12px; }
+    .approval-icon { display:grid; place-items:center; color:var(--amber); }
+    .approval p { margin:5px 0 0; line-height:1.5; }
+    .approval .buttons { margin-top:7px; gap:6px; }
+    .approval .buttons .btn { min-height:32px; padding-inline:10px; }
+    .approval-result { margin-top:8px; color:var(--sub); font-size:11px; }
+    .approval-result span { color:var(--muted); }
+    .composer-wrap { padding:7px 22px 11px; }
+    .composer { padding:8px 10px 6px; border-radius:14px; }
+    .composer textarea { height:30px; min-height:30px; line-height:1.5; }
+    .composer-note { margin-top:5px; }
+    .panel-head { min-height:60px; padding:11px 14px; }
+    .panel-body { padding:11px; gap:9px; }
+    .panel-card { padding:11px; }
+    .step { padding-bottom:9px; }
+    .page-inner { padding-top:23px; padding-bottom:36px; }
+    .page-head { margin-bottom:17px; }
+    .page-head h1 { font-size:20px; margin-bottom:5px; }
+    .page-tabs { margin-bottom:14px; }
+    .page-tabs .tab { padding:9px 13px; }
+    .card { padding:14px; border-radius:12px; }
+    .card.list-card { padding:0; }
+    .card-foot { margin-top:11px; padding-top:10px; }
+    .section-label { margin:17px 0 10px; }
+    .list-row { padding:12px 14px; }
+    .property { padding:8px 0; }
+    .input { min-height:36px; padding:7px 10px; }
+    .check-row { padding:9px; }
+    .grant-checks { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .data-table th,.data-table td { padding:10px 12px; }
+    .empty { padding:22px 14px; }
+    .modal-header { padding:15px 18px; }
+    .modal-body { padding:15px 18px; gap:11px; }
+    .modal-footer { padding:11px 18px; }
+    .inbox-queue { overflow:hidden; border:1px solid #dde9f7; border-radius:12px; background:#fff; }
+    .inbox-entry + .inbox-entry { border-top:1px solid #eaf1fa; }
+    .inbox-item { width:100%; display:flex; align-items:center; gap:11px; margin:0; padding:11px 14px; border:0; border-radius:0; text-align:left; color:var(--ink); background:#fff; }
+    .inbox-item:hover { background:#f7fbff; }
+    .inbox-item.selected { border:0; background:#f2f7ff; }
+    .inbox-item-copy { display:grid; gap:4px; flex:1; min-width:0; }
+    .inbox-item-copy strong { font-size:13px; line-height:1.4; }
+    .inbox-item-copy small { color:var(--sub); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .inbox-type-inline { display:none; color:#5c7897; font-weight:650; }
+    .inbox-item-type { flex:none; color:#3b76c9; font-size:11px; font-weight:700; }
+    .inbox-item-action { display:flex; align-items:center; gap:3px; flex:none; color:#5e7fa6; font-size:11px; }
+    .inbox-detail { min-width:0; min-height:0; display:block; padding:12px 16px 14px 60px; border-top:1px solid #eaf1fa; background:#fbfdff; }
+    .inbox-scope { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px 16px; margin:0; border:0; }
+    .inbox-scope div { min-width:0; padding:0; border:0; }
+    .inbox-scope dd { margin-top:4px; }
+    .inbox-actions { padding-top:12px; gap:7px; }
+    .inbox-question { margin-top:0; }
+    .inbox-question h3 { margin:0 0 10px; font-size:13px; }
+    .answer-choices legend { margin-bottom:6px; }
+    .custom-answer { margin-top:10px; }
+    @media(max-width:720px) { .grid3 { grid-template-columns:repeat(2,minmax(0,1fr)); } .chat-scroll { padding:14px 16px 8px; } .composer-wrap { padding:6px 16px 10px; } .inbox-detail { padding-left:16px; } .inbox-scope { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(max-width:540px) { .grid3 { grid-template-columns:minmax(0,1fr); } .grant-checks { grid-template-columns:minmax(0,1fr); } .inbox-item-type { display:none; } .inbox-type-inline { display:inline; } .chat-scroll { padding:12px 10px 8px; } .composer-wrap { padding:6px 10px 9px; } .mac-menu-strong { display:none; } }
+
+    /* Task list is account-scoped and independent of the active conversation. */
+    .task-page-header { max-width:880px; }
+    .task-center { max-width:880px; border:1px solid #dde9f7; border-radius:12px; background:#fff; overflow:hidden; }
+    .task-panel-body { display:block; padding:10px 0; }
+    .task-bot-filter { display:inline-flex; min-width:0; max-width:150px; }
+    .panel-head .task-bot-filter { margin-left:auto; max-width:138px; align-self:center; }
+    .task-bot-filter select { width:100%; min-width:0; min-height:30px; padding:4px 7px; border:1px solid #dbe7f5; border-radius:8px; color:var(--sub); background:#fff; font-size:11px; text-overflow:ellipsis; }
+    .task-list-group + .task-list-group { margin-top:5px; }
+    .task-list-group h3 { margin:0; padding:8px 13px 6px; border-bottom:1px solid #eef3f9; color:var(--muted); background:#fbfdff; font-size:10px; line-height:1.3; font-weight:700; }
+    .task-list-group-rows { display:grid; }
+    .task-list-row { width:100%; display:flex; align-items:center; gap:9px; min-width:0; padding:11px 13px; border:0; border-bottom:1px solid #eef3f9; background:transparent; color:var(--ink); text-align:left; }
+    .task-list-row:last-child { border-bottom:0; }
+    .task-list-row:hover { background:#f5f9ff; }
+    .task-row-copy { display:grid; flex:1; min-width:0; gap:4px; }
+    .task-row-copy strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:1.4; }
+    .task-row-copy small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:10px; }
+    .task-list-row > svg { color:#a9bbcc; }
+    .task-status-dot { width:9px; height:9px; flex:none; border-radius:50%; background:#9baec2; }
+    .task-status-dot.running { background:#4b9ff2; box-shadow:0 0 0 3px #e8f3ff; }
+    .task-status-dot.done { background:#9baec2; }
+    .task-detail-state { flex:none; color:#71849c; font-size:10px; white-space:nowrap; }
+    .task-detail-state.running { color:#2676d6; }
+    .task-detail { min-width:0; padding:4px 14px 16px; }
+    .task-center .task-detail { padding:15px 18px 20px; }
+    .task-detail-back { display:inline-flex; align-items:center; gap:4px; min-height:30px; padding:0 2px; border:0; color:#557699; background:transparent; font-size:11px; }
+    .task-detail-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin:12px 0; }
+    .task-detail-heading h2 { margin:0; font-size:15px; line-height:1.5; overflow-wrap:anywhere; }
+    .task-detail-state { padding:4px 7px; border-radius:8px; background:#f0f4f9; }
+    .task-detail-meta { display:grid; gap:9px; padding:12px 0; border-top:1px solid #edf2f9; border-bottom:1px solid #edf2f9; }
+    .task-detail-meta div { display:grid; grid-template-columns:64px minmax(0,1fr); gap:8px; font-size:11px; line-height:1.5; }
+    .task-detail-meta span { color:var(--muted); }
+    .task-detail-meta strong { font-weight:600; overflow-wrap:anywhere; }
+    .task-detail-note { margin:12px 0 0; color:var(--sub); font-size:11px; line-height:1.6; }
+    .task-result { margin-top:12px; padding:11px; border:1px solid #e1edf9; border-radius:10px; background:#f8fbff; }
+    .task-result strong { font-size:12px; }
+    .task-result p { margin:8px 0; font-size:11px; line-height:1.6; }
+    .task-result small { color:var(--sub); font-size:10px; }
+    .task-records { margin-top:13px; padding-top:12px; border-top:1px solid #edf2f9; }
+    .task-records h3 { margin:0 0 7px; font-size:12px; }
+    .task-records p { margin:0; color:var(--muted); font-size:11px; }
+    .task-record { display:flex; justify-content:space-between; gap:8px; padding:7px 0; color:var(--sub); font-size:11px; }
+    .task-record small { color:var(--muted); white-space:nowrap; }
+    .task-detail-actions { display:flex; gap:7px; flex-wrap:wrap; margin-top:14px; }
+    @media(max-width:400px) { .task-list-row { gap:7px; padding-inline:10px; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+    /* 在出错的组件内占位，窄栏会自行换行。 */
+    .local-notice { display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap; margin:12px 0; padding:10px 12px; border:1px solid #f4d4ce; background:#ffF8f6; border-radius:10px; color:#88443b; font-size:12px; line-height:1.55; text-align:left; overflow-wrap:anywhere }
+    .local-notice > div { flex:1 1 130px; min-width:0 }
+    .local-notice strong { color:#943628; font-size:13px; font-weight:600 }
+    .notice-icon { display:grid; place-items:center; width:16px; height:16px; margin-top:2px; color:#fff; background:#c15543; border-radius:50%; font-weight:700 }
+    .local-notice .btn,.delivery .btn { margin-left:auto; min-height:28px; padding:3px 8px; color:#2057bd; align-self:center }
+    .thread-sidebar .local-notice,.panel-body > .local-notice,.task-center > .local-notice { margin:8px 12px }
+    .thread-sidebar .local-notice .btn { margin-left:22px }
+    .start-chat { margin:auto; padding:24px; max-width:380px; text-align:center; overflow:auto }
+    .start-chat .avatar { margin:0 auto 12px }
+    .start-chat h1 { font-size:18px; font-weight:600 }
+    .start-chat p,.start-status { color:#586e8b; line-height:1.65; margin:8px 0 18px; font-size:13px }
+    .start-status { padding:0 16px }
+    .start-retry { display:none }
+    .feed-note { margin:10px 14px; font-size:12px; color:#586e8b }
+    .feed-note summary { cursor:pointer; padding:6px 0 }
+    .feed-note button { display:flex; max-width:100%; overflow-wrap:anywhere; white-space:normal }
+    .delivery { text-align:right; font-size:12px; line-height:1.6; color:#865520; margin-top:4px }
+    .field-error { display:block; margin-top:5px; color:#b13028; font-size:12px }
+    .input[aria-invalid=true] { border-color:#c15543 }
+    .scene-grid .guide-link { padding:12px; line-height:1.45 }
+    .scene-grid .guide-link small { margin-top:3px }
+    .scene-trigger { white-space:nowrap }
+    .scene-trigger svg { width:14px;height:14px }
+    .task-bot-filter { min-width:0 }
+    .task-bot-filter select { text-overflow:ellipsis; max-width:100% }
+    .composer .send:disabled { cursor:default; opacity:.45 }
+    @media(max-width:720px){.start-retry { display:inline-flex }.scene-trigger { padding:6px 8px }}
+    @media(max-width:540px){.scene-grid {grid-template-columns:1fr}.scene-trigger svg{display:none}}
+    @media (min-width:981px) and (max-width:1100px) {
+      .workbench.panel-open .chat-actions .btn { width:34px; min-width:34px; padding:0 }
+      .workbench.panel-open .chat-actions .action-label { display:none }
+      .workbench.panel-open .chat-header { padding-inline:16px }
+    }
+    .chat-header > .grow { min-width:0 }
+    .composer-footer [data-action="model"] { min-width:0; max-width:45%; }
+    .model-caption { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0 }
+    .chat-main { container-type:inline-size }
+    @container (max-width:460px) {
+      .composer-footer .model-caption { max-width:85px }
+      .model-scope { display:none }
+      .composer-footer { gap:4px }
+      .composer-footer .btn { padding-inline:6px }
+    }
+    .scene-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+    .scene-grid .guide-link { min-height:0; padding:9px 12px }
+    @media(max-width:540px){.scene-grid { grid-template-columns:minmax(0,1fr) }}
+    .inline-plan { font-size:12px; line-height:1.6; color:#526c8a; margin:8px 0 }
+    .thread-sidebar .local-notice { margin:8px 0; padding:10px; column-gap:6px }
+    .thread-sidebar .local-notice > div { flex-basis:90px }
+    .thread-sidebar .local-notice .btn { margin-left:auto; padding-inline:4px }
+    .feed-note button { text-align:left }
+  </style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.8 7.8 0 0 1-8 7.5 9 9 0 0 1-3-.5L4 20l1.5-4A7 7 0 0 1 4 11.5 7.8 7.8 0 0 1 12 4a7.8 7.8 0 0 1 8 7.5Z"/><path d="M8.5 11.5h7"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6M2 12h2m16 0h2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4L12 6h6.5A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5h16l1 9v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4z"/><path d="M3 14h5l2 2h4l2-2h5"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></symbol><symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4m8-4v4M4 10h16M8 14h3m2 0h3"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19 13.5 1.5 1-.9 2-1.8-.2-1.3 1.2.2 1.8-2 .9-1-1.5h-1.9l-1 1.5-2-.9.2-1.8-1.3-1.2-1.8.2-.9-2 1.5-1v-2l-1.5-1 .9-2 1.8.2 1.3-1.2-.2-1.8 2-.9 1 1.5h1.9l1-1.5 2 .9-.2 1.8 1.3 1.2 1.8-.2.9 2-1.5 1z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="m9 4 7 1-1 4 3 3-5 1-3 6-1-6-4-3 4-2z"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/></symbol><symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol><symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol><symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16h12l-1.5-2V10a4.5 4.5 0 0 0-9 0v4zM10 19h4"/></symbol><symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8zM19 3v4m-2-2h4"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.5 7.2-7 10-4.5-2.8-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6m-6 4h6"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13 4-4M8 15l-1 1a3 3 0 0 1-4-4l3-3a3 3 0 0 1 4 0m4 6a3 3 0 0 0 4 0l3-3a3 3 0 0 0-4-4l-1 1"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-5 5 5-5 5 5"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol><symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/></symbol><symbol id="i-attach" viewBox="0 0 24 24"><path d="m8 12 6-6a4 4 0 0 1 6 6l-8 8a6 6 0 0 1-8-8l8-8M8 16l8-8"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-3 0h6"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19v-1a6 6 0 0 1 12 0v1m1-13a3 3 0 0 1 0 6m2 2a5 5 0 0 1 3 4v1"/></symbol><symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m5 0h5"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 8a7 7 0 0 0-12-2L4 9m0-4v4h4M5 16a7 7 0 0 0 12 2l3-3m0 4v-4h-4"/></symbol><symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></symbol>
+</svg>
+<div class="app">
+  <header class="top"><img class="top-logo" src="../images/morde-logo-reference.png" alt=""><span class="brand-name">Morde</span><span class="crumb"><span>/</span><strong id="breadcrumb">对话</strong></span><div class="top-right"><button class="btn scene-trigger" data-action="scenes" aria-haspopup="dialog" title="查看示例数据和交互状态">预览场景 <svg aria-hidden="true"><use href="#i-chevron"/></svg></button><button class="iconbtn outline" data-action="nav" data-page="inbox" aria-label="待处理与通知" title="待处理与通知"><svg><use href="#i-bell"/></svg></button><div class="account-avatar" title="示例账号">李</div></div></header>
+  <nav class="app-rail" id="rail" aria-label="主导航"></nav>
+  <main class="app-main" id="main" tabindex="-1"></main>
+</div>
+<div id="modal-root"></div><div id="notch-root"></div><div id="toast-root" aria-live="polite"></div>
+<script>
+(() => {
+  'use strict';
+  const $ = (selector, root=document) => root.querySelector(selector);
+  const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const icon = (name, cls='') => `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+  const button = (label, action, attrs='', cls='') => `<button class="btn ${cls}" data-action="${action}" ${attrs}>${label}</button>`;
+  const avatar = (name, kind='') => `<span class="avatar ${kind}" aria-hidden="true">${escapeHTML(name)}</span>`;
+  const chip = (label, type='') => `<span class="pill ${type}">${escapeHTML(label)}</span>`;
+  const initialState = () => ({
+    page:'chat',bot:'morde',botMenu:false,threadMenu:false,showArchived:false,threadSearchOpen:false,chatSearch:'',searchIndex:0,search:'',thread:'plan',right:'tasks',taskBot:'all',taskSelected:'',panelOpen:!window.matchMedia('(max-width: 980px)').matches,sidebarOpen:false,drafts:{},detailBot:'morde',botTab:'profile',inboxTab:'pending',automationTab:'routines',resourceTab:'computers',settingsTab:'models',projectTab:'overview',selectedProject:'',
+    decision:'pending',question:'pending',questionAnswer:'',questionChoice:'',questionDraft:'',inboxSelection:'',notchPreview:false,notchOpen:false,notchOffline:false,routineEnabled:true,showGuide:false,model:'DeepSeek',grantBot:'morde',grantHost:'云端电脑 A',grantWorkspace:'研发项目',grants:{},grantDrafts:{},
+    bots:{morde:{name:'Morde',mark:'M',kind:'',role:'主理助手',desc:'理解目标，协调工作并向你交付结果。',model:'DeepSeek',status:'正在工作'},research:{name:'研究助手',mark:'研',kind:'research',role:'资料研究',desc:'收集资料、对照来源并整理要点。',model:'DeepSeek',status:'协作中'},code:{name:'代码助手',mark:'码',kind:'code',role:'代码与验证',desc:'分析工作区并给出可核验的变更。',model:'DeepSeek',status:'可用'}},
+    threads:{morde:[{id:'plan',name:'研发自动化推进方案',meta:'刚刚'},{id:'report',name:'本周工作整理',meta:'昨天'},{id:'ideas',name:'想法与笔记',meta:'12 月 10 日'}],research:[{id:'research-1',name:'行业资料整理',meta:'刚刚'},{id:'research-2',name:'需求调研备忘',meta:'昨天'}],code:[{id:'code-1',name:'项目结构检查',meta:'今天'},{id:'code-2',name:'代码问题记录',meta:'12 月 9 日'}]},messages:{},scrollPositions:{},lastThreads:{morde:'plan',research:'research-1',code:'code-1'},skillEnabled:{},createdRoutines:[],nextId:1
+  });
+  let state=initialState();
+  const scenes=[
+    ['chat','对话与工作区','切换 Bot，草稿随对话保留'],
+    ['tasks','全部任务','筛选执行 Bot，查看记录和关联对话'],
+    ['bots','Bot 管理','查看每个 Bot 的设置和权限'],
+    ['projects','项目','共享需要独立的项目权限'],
+    ['inbox','待处理','审批或回答后核对数量'],
+    ['notch','刘海提醒','收起窗口，查看待处理列表'],
+    ['automation','定时计划','创建每日或单次计划'],
+    ['resources','资源','电脑、文件和手动同步'],
+    ['settings','设置','模型、额度与通知'],
+    ['permissions','资源授权','按 Bot、电脑、工作区检查权限'],
+    ['approval-unknown','审批结果未知','只回查原申请，禁止重复批准'],
+    ['loading','加载中','首次打开，尚无可用快照'],
+    ['empty','首次使用','成功读取后没有 Bot'],
+    ['bot-error','Bot 读取失败','重试后恢复对话区'],
+    ['task-denied','任务无权限','清除任务内容，保留对话'],
+    ['task-stale','任务刷新失败','保留上次成功读取的记录'],
+    ['monitor-error','监控服务异常','列表内重试，保留新建入口'],
+    ['send-unknown','发送结果未知','查询原消息，避免重复发送']
+  ];
+  function showScenes(){
+    showModal('预览场景','仅使用示例数据。切换场景会重置本页的演示操作和草稿。',`<div class="guide-grid scene-grid">${scenes.map(([id,title,desc])=>
+      `<button class="guide-link" data-action="scene" data-id="${id}"><strong>${title}</strong><small>${desc}</small></button>`).join('')}</div>`,
+      button('功能导览','guide')+button('查看当前刘海','notch-preview')+button('关闭','close-modal','','primary'),true);
+  }
+  function applyScene(){
+    const id=location.hash.slice(1);
+    const scene=scenes.some(([key])=>key===id)?id:'chat';
+    if(state.notchPreview)closeNotchPreview();
+    closeModal();
+    $('#toast-root').replaceChildren();
+    renderedChatKey=null;
+    state=initialState();
+    state.scene=scene;
+    if(Object.hasOwn(pages,scene))state.page=scene;
+    if(scene==='bots')state.detailBot='';
+    if(scene==='approval-unknown'){state.page='inbox';state.inboxSelection='approval';state.checkApproval=true}
+    if(scene==='permissions'){state.page='resources';state.resourceTab='permissions'}
+    if(scene==='monitor-error'){state.page='automation';state.automationTab='monitor'}
+    if(['task-stale','task-denied'].includes(scene))state.panelOpen=true;
+    if(['loading','empty','bot-error'].includes(scene)){
+      state.panelOpen=false;
+      state.decision=state.question='unavailable';
+    }
+    if(scene==='send-unknown')state.delivery='unknown';
+    render();
+    if(scene==='notch')openNotchPreview();
+    else if(['task-stale','task-denied'].includes(scene)&&compactLayout.matches)$('.panel-close')?.focus();
+    else if(scene==='send-unknown')$('#chat-scroll').scrollTop=$('#chat-scroll').scrollHeight;
+  }
+  function notice(title,hint,retry=''){
+    return `<div class="local-notice" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div><strong>${escapeHTML(title)}</strong><div>${escapeHTML(hint)}</div></div>${retry?button(retry,'recover','','ghost'):''}</div>`;
+  }
+  function startChat(){
+    const loading=state.scene==='loading',failed=state.scene==='bot-error';
+    const side=failed?notice('无法加载 Bot','请稍后重试。','重试'):loading?
+      '<div class="start-status" role="status">正在加载 Bot…</div>':'<div class="start-status">还没有 Bot</div>';
+    const heading=loading?'正在准备对话':failed?'暂时无法打开对话':'创建第一个 Bot';
+    const text=loading?'正在读取你的 Bot 和对话列表。':failed?'重新加载 Bot 后即可继续。':'给助手起个名字，设置它的职责。你可以稍后再授权资源。';
+    return `<div class="workbench panel-closed">
+      <aside class="thread-sidebar"><div class="side-heading"><h2>对话</h2></div><div class="side-section-title">当前 Bot</div>${side}</aside>
+      <section class="chat-main"><div class="start-chat">${avatar('M')}<h1>${heading}</h1><p>${text}</p>
+        ${loading?button('模拟加载完成','recover','','ghost'):failed?button('重试','recover','','start-retry'):button('创建 Bot','new-bot','','primary')}</div></section></div>`;
+  }
+  function deliveryMessage(){
+    if(!state.delivery||chatKey()!=='morde|plan')return '';
+    return `<div class="user-message"><div class="user-bubble">先从梳理业务流程开始。</div></div><div class="delivery" role="status">${state.delivery==='unknown'?
+      '尚未确认是否送达，先查询发送结果。'+button('查询结果','check-delivery','','ghost'):'已提交，等待回复。'}</div>`;
+  }
+  function clearProblem(){
+    const field=$('#modal-root [aria-invalid]');
+    field?.removeAttribute('aria-invalid');field?.removeAttribute('aria-errormessage');
+    $('#modal-root .field-error')?.remove();
+  }
+  document.addEventListener('input',event=>{if(event.target.hasAttribute('aria-invalid'))clearProblem()});
+  function formProblem(id,message){
+    const field=document.getElementById(id);
+    clearProblem();
+    const line=document.createElement('small');
+    line.className='field-error';line.id='form-problem';line.setAttribute('role','alert');line.textContent=message;
+    field.after(line);field.setAttribute('aria-invalid','true');field.setAttribute('aria-errormessage',line.id);field.focus();
+  }
+  function changeScene(id){
+    if(location.hash==='#'+id)applyScene();
+    else location.hash=id;
+  }
+  window.addEventListener('hashchange',applyScene);
+
+  const navs=[['chat','chat','对话'],['tasks','tasks','任务'],['bots','bot','Bot'],['projects','folder','项目'],['inbox','inbox','待处理'],['automation','calendar','计划'],['resources','monitor','资源'],['settings','settings','设置']];
+  const pages={chat:'对话',tasks:'任务',bots:'Bot 管理',projects:'项目',inbox:'待处理',automation:'计划与目标',resources:'电脑与文件',settings:'设置与授权'};
+  function activeBot(){return state.bots[state.bot] || state.bots.morde}
+  function chatKey(){return state.bot+'|'+state.thread}
+  function currentModel(){return activeBot().model}
+  function setThread(id){state.thread=id;state.lastThreads[state.bot]=id;state.threadMenu=false;state.threadSearchOpen=false;state.chatSearch='';state.searchIndex=0}
+  function selectBot(id){if(!state.bots[id])return;state.bot=id;state.showArchived=false;const threads=state.threads[id]||=[];let visible=threads.filter(thread=>!thread.archived);if(!visible.length){const thread={id:`new-${state.nextId++}`,name:'新对话',meta:'刚刚创建 · 预览'};threads.unshift(thread);visible=[thread]}const previous=state.lastThreads[id];setThread(visible.some(thread=>thread.id===previous)?previous:visible[0].id)}
+  function currentThread(){return (state.threads[state.bot]||[]).find(t=>t.id===state.thread)}
+  function threadName(){return currentThread()?.name || '新对话'}
+  function toast(message){const root=$('#toast-root');root.innerHTML=`<div class="toast" role="status">${escapeHTML(message)}</div>`;clearTimeout(toast.timer);toast.timer=setTimeout(()=>root.innerHTML='',3000)}
+  function pendingCount(){return (state.decision==='pending'?1:0)+(state.question==='pending'?1:0)}
+  function renderRail(){ $('#rail').innerHTML=navs.map(([page,ico,label])=>`<button class="rail-btn ${state.page===page?'active':''}" data-action="nav" data-page="${page}" title="${label}" aria-label="${label}" ${state.page===page?'aria-current="page"':''}>${icon(ico)}<span>${label}</span>${page==='inbox'&&pendingCount()?`<span class="rail-dot">${pendingCount()}</span>`:''}</button>`).join(''); }
+  let renderedChatKey=null;
+  function captureFocus(){const active=document.activeElement;if(!(active instanceof HTMLElement))return null;const root=active.closest('#rail,#main');if(!root)return null;if(active.id)return {root:root.id,id:active.id};const data=Object.entries(active.dataset);if(!data.length)return null;return {root:root.id,tag:active.tagName,data}}
+  function restoreFocus(target){if(!target)return;const root=document.getElementById(target.root);if(!root)return;const match=target.id?document.getElementById(target.id):[...root.querySelectorAll(target.tag.toLowerCase())].find(element=>target.data.every(([key,value])=>element.dataset[key]===value));if(match&&root.contains(match)&&match.getClientRects().length)match.focus({preventScroll:true});else $('#main').focus({preventScroll:true})}
+  function render(){const focus=captureFocus();const oldScroll=$('#chat-scroll');if(oldScroll&&renderedChatKey)state.scrollPositions[renderedChatKey]=oldScroll.scrollTop;renderRail();$('#breadcrumb').textContent=pages[state.page];const fn={chat:renderChat,tasks:renderTasks,bots:renderBots,projects:renderProjects,inbox:renderInbox,automation:renderAutomation,resources:renderResources,settings:renderSettings}[state.page];$('#main').innerHTML=state.page==='chat'&&['loading','empty','bot-error'].includes(state.scene)?startChat():fn();renderedChatKey=state.page==='chat'?state.bot+'|'+state.thread:null;const currentScroll=$('#chat-scroll');if(currentScroll&&renderedChatKey)currentScroll.scrollTop=state.scrollPositions[renderedChatKey]||0;if(state.page==='chat'&&state.threadSearchOpen)updateChatSearch();restoreFocus(focus)}
+  function pageHead(title,desc,actions=''){return `<div class="page-head"><div><h1>${title}</h1><p>${desc}</p></div><div class="row">${actions}</div></div>`}
+  function tabs(key,items,current){return `<div class="page-tabs" role="tablist">${items.map(([id,label])=>`<button class="tab ${current===id?'active':''}" role="tab" aria-selected="${current===id}" data-action="tab" data-key="${key}" data-value="${id}">${label}</button>`).join('')}</div>`}
+  function threadSidebar(){
+    const bot=activeBot();
+    const choices=Object.entries(state.bots).map(([id,b])=>`<button data-action="choose-bot" data-id="${id}">${avatar(b.mark,`${b.kind} mini`)}<span class="grow">${escapeHTML(b.name)}</span>${id===state.bot?icon('check','ico-sm'):''}</button>`).join('');
+    const all=state.threads[state.bot]||[], archived=all.filter(t=>t.archived).length;
+    const list=all.filter(t=>!!t.archived===state.showArchived&&t.name.toLocaleLowerCase().includes(state.search.trim().toLocaleLowerCase())).slice().sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned));
+    const rows=list.map(t=>`<button class="thread-row ${state.thread===t.id?'active':''}" data-action="thread" data-id="${t.id}" ${state.thread===t.id?'aria-current="true"':''}><span class="ellipsis">${t.pinned?icon('pin','thread-pin'):''}${escapeHTML(t.name)}</span><small>${escapeHTML(t.meta)}</small></button>`).join('');
+    return `<aside id="thread-sidebar" class="thread-sidebar" aria-label="会话列表" tabindex="-1"><div class="between side-heading"><h2>对话</h2></div><label class="side-search">${icon('search','ico-sm')}<input id="thread-search" placeholder="搜索对话名称" value="${escapeHTML(state.search)}" aria-label="搜索对话名称"></label><div class="side-section-title"><span>当前 Bot</span><button class="iconbtn" data-action="nav" data-page="bots" title="管理 Bot" aria-label="管理 Bot">${icon('sliders','ico-sm')}</button></div><div class="bot-select"><button data-action="bot-menu" aria-expanded="${state.botMenu}">${avatar(bot.mark,bot.kind)}<span class="name"><strong class="ellipsis">${escapeHTML(bot.name)}</strong><small>${escapeHTML(bot.role)}</small></span>${icon('chevron','ico-sm')}</button>${state.botMenu?`<div class="pop">${choices}<button data-action="new-bot">${icon('plus','ico-sm')} 创建 Bot</button></div>`:''}</div><div class="side-section-title"><span>${state.showArchived?'已归档':'最近对话'}</span><span>${list.length}</span></div><div class="threads">${rows||`<div class="empty">${state.search?'没有匹配的对话':state.showArchived?'暂无归档对话':'暂无对话'}</div>`}</div><div class="thread-bottom"><button class="btn ghost archive-list" data-action="toggle-archived">${state.showArchived?'返回最近对话':`已归档 ${archived}`}</button>${button(icon('plus','ico-sm')+' 新建对话','new-thread','','')}</div></aside>`
+  }
+
+  function demoChat(){return `<div class="date">今天 · 10:18</div><div class="user-message"><div class="user-bubble">帮我梳理一下研发自动化应该先关注哪些方面。</div></div><div class="message-row">${avatar('M')}<div class="message-content"><div class="message-meta"><strong>Morde</strong> · 10:18</div><div class="message-box"><p>可以先从三个方面入手：明确要解决的问题，梳理现有流程和数据，再选择一个可验证的小场景开始。</p><p>你想先讨论目标、流程，还是如何衡量效果？如需读取项目资料，我会先向你申请授权。</p></div></div></div>`}
+  function emptyChat(){const bot=activeBot();return `<div class="empty" style="padding-top:90px"><div class="row" style="justify-content:center">${avatar(bot.mark,bot.kind)}</div><h2 style="font-size:19px;color:var(--ink);margin:16px 0 5px">和 ${escapeHTML(bot.name)} 开始对话</h2><p>告诉 Bot 你的问题或任务，必要时它会询问、使用工具或邀请其他 Bot 协作。</p><div class="row" style="justify-content:center;margin-top:18px">${button('整理一个工作计划','fill','data-text="请帮我整理一个工作计划"')}${button('分析项目资料','fill','data-text="请帮我分析项目资料"')}</div></div>`}
+  function historyChat(){const thread=currentThread();if(thread?.snapshot){const rows=thread.snapshot.map(item=>item.role==='user'?`<div class="user-message"><div class="user-bubble">${escapeHTML(item.text)}</div></div>`:`<div class="message-row">${avatar(activeBot().mark,activeBot().kind)}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(item.name)}</strong> · 分支上下文</div><div class="message-box">${escapeHTML(item.text)}</div></div></div>`).join('');return `<div class="branch-notice">从「${escapeHTML(thread.sourceName)}」的最新消息创建 · 以下是创建时的对话快照</div>${rows||'<div class="empty">原对话尚无消息。</div>'}`}const sample={report:['请把本周的工作重点整理成简短周报。','周报可以按目标、主要产出和下周重点组织。这里是示例内容；你可以继续提出修改。'],ideas:['记录一下我对多 Bot 协作的想法。','已记下。可以接着补充想法，也可以稍后把它整理成任务。'], 'research-2':['把上次的需求调研整理成备忘。','已经整理了背景、待确认问题和可核对的资料。'], 'code-1':['检查一下项目目录，告诉我主要组成。','已整理示例目录说明。查看文件和执行命令前，需要获得对应资源权限。'], 'code-2':['记录之前遇到的代码问题。','已将示例问题和后续需要核对的内容整理到这段对话。']}[state.thread];if(!sample)return (state.messages[chatKey()]||[]).length?'':emptyChat();const bot=activeBot();return `<div class="date">历史对话 · 示例</div><div class="user-message"><div class="user-bubble">${sample[0]}</div></div><div class="message-row">${avatar(bot.mark,bot.kind)}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(bot.name)}</strong> · 示例回复</div><div class="message-box">${sample[1]}</div></div></div>`}
+  function extraMessages(){return (state.messages[chatKey()]||[]).map(text=>`<div class="user-message"><div class="user-bubble">${escapeHTML(text)}</div></div><div class="message-row">${avatar(activeBot().mark,activeBot().kind)}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(activeBot().name)}</strong> · 预览</div><div class="message-box">这里将显示 Bot 的实际回复。当前是设计演示，不会提交消息。</div></div></div>`).join('')}
+  // 预览只消费 Morde 任务投影。委派回执和待处理对象需另行按权限解析。
+  const feedExamples = [
+    ['preview-main-running','wire_task','morde','编制研发自动化建议','running','working','13T10:28','plan'],
+    ['preview-running','handoff','research','调研研发自动化方案','running','working','13T10:26','research-2'],
+    ['preview-permission','handoff','code','检查项目结构','running','waiting','13T10:24','code-1','需要读取项目资料'],
+    ['preview-question','handoff','research','整理行业资料','running','waiting','13T10:22','research-1','需要确认整理侧重点'],
+    ['preview-wait-bot','handoff','code','汇总执行结果','running','waiting','13T10:20','code-2','等待研究助手返回结果'],
+    ['preview-claimed','handoff','code','梳理配置建议','running','claimed','13T10:16','code-2'],
+    ['preview-idle','wire_task','morde','整理项目笔记','unknown','closed','13T10:10','ideas'],
+    ['preview-done','handoff','research','汇总参考资料','ended','done','12T16:30','research-2'],
+    ['preview-failed','handoff','code','依赖风险复核','ended','failed','12T15:10','code-2','未能读取所需的依赖信息'],
+    ['preview-routine','routine_run','morde','每日工作整理','ended','completed','13T09:03']
+  ];
+  const requestLinks = {'preview-permission':'approval','preview-question':'question'};
+  const detailExamples = {
+    'preview-running':{evidence:[{tool_name:'检索资料',ok:true}]},
+    'preview-done':{result_report:'已整理参考资料与来源。', result_verified:false, evidence:[{tool_name:'读取资料',ok:true}]}
+  };
+  function taskRows(){
+    if (['empty','task-denied','bot-error','loading','first-bot'].includes(state.scene)) return [];
+    return feedExamples.map(([id,source,bot_id,title,status,status_detail,time,conversation_id,why])=>{
+      const resolved=(requestLinks[id]==='approval'&&state.decision!=='pending')||
+                     (requestLinks[id]==='question'&&state.question!=='pending');
+      const row={id,source,bot_id,bot_name:state.bots[bot_id]?.name||'Bot 不可用',title,status,status_detail,
+        updated_at:'2026-12-'+time+':00+08:00',conversation_id,why};
+      if(source==='routine_run') Object.assign(row,{routine_id:'daily',routine_run_id:'daily-13'});
+      if(status_detail==='waiting') row.waiting_on={kind:id==='preview-wait-bot'?'bot':'person'};
+      // 答复只更新待处理。缺少新的任务快照时不能推断其终态。
+      return resolved?{...row,status:'unknown',status_detail:'unknown',waiting_on:undefined,why:''}:row;
+    });
+  }
+  function taskKey(t){return [t.bot_id,t.source,t.id].join(':')}
+  const taskLabels={running:'运行中',ended:'已结束'};
+  function taskWhen(value){
+    const date=new Date(value);
+    return Number.isNaN(date.getTime())?'时间未知':new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(date);
+  }
+  function taskList(){
+    const shown=taskRows().filter(t=>state.taskBot==='all'||t.bot_id===state.taskBot)
+      .sort((a,b)=>(Date.parse(b.updated_at)||0)-(Date.parse(a.updated_at)||0)||a.id.localeCompare(b.id));
+    const groups=Object.entries(taskLabels).map(([bucket,label])=>{
+      const items=shown.filter(task=>task.status===bucket);
+      return items.length?`<section class="task-list-group" aria-label="${label}"><h3>${label}</h3><div class="task-list-group-rows">
+        ${items.map(task=>`<button class="task-list-row" data-action="task-open" data-id="${escapeHTML(taskKey(task))}" aria-label="查看任务 ${escapeHTML(task.title)}，${label}">
+          <span class="task-status-dot ${bucket==='running'?'running':'done'}" aria-hidden="true"></span>
+          <span class="task-row-copy"><strong>${escapeHTML(task.title)}</strong><small>${escapeHTML(task.bot_name)} · ${taskWhen(task.updated_at)}</small></span>${icon('right','ico-sm')}</button>`).join('')}
+        </div></section>`:'';
+    }).join('');
+    const unknown=shown.filter(t=>!Object.hasOwn(taskLabels,t.status));
+    const note=unknown.length?`<details class="feed-note"><summary>${unknown.length} 条记录的结果待核实</summary>
+      ${unknown.map(t=>button(escapeHTML(t.title)+' '+icon('right','ico-sm'),'task-open',`data-id="${escapeHTML(taskKey(t))}"`,'ghost')).join('')}</details>`:'';
+    return `<div class="task-list" aria-label="任务列表">${groups}${note}${shown.length?'':'<div class="empty">当前范围暂无任务。</div>'}</div>`;
+  }
+  function taskDetail(task){
+    const detail=detailExamples[task.id], link=requestLinks[task.id], thread=(state.threads[task.bot_id]||[]).find(t=>t.id===task.conversation_id);
+    const reason=task.why||({closed:'对话已关闭，任务结果尚未确认。',unknown:'尚未收到新的任务状态。',completed:'本次计划运行已结束。',working:'正在执行。',claimed:'执行 Bot 已接手。',done:'执行已结束，报告仍需核验。'})[task.status_detail];
+    const source={wire_task:'工作会话',handoff:'Bot 委派',routine_run:'计划运行'}[task.source];
+    return `<div class="task-detail"><button class="task-detail-back" data-action="task-back">${icon('left','ico-sm')} 返回任务列表</button>
+      <div class="task-detail-heading"><h2>${escapeHTML(task.title)}</h2>${taskLabels[task.status]?chip(taskLabels[task.status],task.status==='running'?'blue':''):''}</div>
+      <div class="task-detail-meta"><div><span>来源</span><strong>${source}</strong></div><div><span>执行 Bot</span><strong>${escapeHTML(task.bot_name)}</strong></div>
+        <div><span>最近更新</span><strong>${taskWhen(task.updated_at)}</strong></div><div><span>关联对话</span><strong>${thread?escapeHTML(thread.name):'无可用对话'}</strong></div></div>
+      ${reason?`<p class="task-detail-note">${escapeHTML(reason)}</p>`:''}
+      ${detail?.result_report?`<div class="task-result"><div class="between"><strong>Bot 报告</strong>${chip(detail.result_verified?'已核验':'未核验','amber')}</div><p>${escapeHTML(detail.result_report)}</p></div>`:''}
+      ${detail?.evidence?`<section class="task-records"><h3>工作记录</h3>${detail.evidence.map(e=>`<div class="task-record"><span>${escapeHTML(e.tool_name)}</span><small>${e.ok?'有成功回执':'有失败回执'}</small></div>`).join('')}</section>`:''}
+      <div class="task-detail-actions">${link&&state.scene!=='task-stale'&&task.status_detail==='waiting'?button('去处理','task-inbox',`data-id="${link}"`,'primary'):''}
+        ${thread?button('查看关联对话','task-open-chat',`data-id="${escapeHTML(taskKey(task))}"`):''}</div></div>`;
+  }
+  function taskView(){
+    if(state.scene==='task-denied')return notice('当前账号无权查看任务','如需访问，请联系管理员。');
+    const task=state.taskSelected&&taskRows().find(t=>taskKey(t)===state.taskSelected);
+    const stale=state.scene==='task-stale'?notice('任务更新失败','显示上次读取的记录（10:28）。','重试'):'';
+    return stale+(task?taskDetail(task):taskList());
+  }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  function taskBotSelector(){if(state.scene==="task-denied"||state.taskSelected)return "";return `<label class="task-bot-filter"><select data-change="taskBot" aria-label="筛选执行 Bot"><option value="all" ${state.taskBot==='all'?'selected':''}>全部 Bot</option>${Object.entries(state.bots).map(([id,bot])=>`<option value="${escapeHTML(id)}" ${state.taskBot===id?'selected':''}>${escapeHTML(bot.name)}</option>`).join('')}</select></label>`}
+
+
+
+
+  function renderTasks(){return `<div class="page"><div class="page-inner"><div class="task-page-header">${pageHead('任务','运行中优先，历史记录显示最近 7 天。',state.taskSelected?'':taskBotSelector())}</div><section class="task-center" aria-label="任务中心">${taskView()}</section></div></div>`}
+  function rightPanel(){const tab=state.right,sample=state.thread==='plan'&&state.bot==='morde';let body='';if(tab==='tasks')body=taskView();else if(tab==='files')body=sample?`<div class="panel-card"><div class="between"><h3>本次文件与产物</h3>${button('打开工作区','nav','data-page="resources"','ghost')}</div><p>只显示当前会话可访问的文件和产物。</p><div class="list-row" style="padding:12px 0"><span class="list-icon">${icon('file')}</span><div class="content"><h3>资料摘要.md</h3><p>示例产物 · 待核验</p></div><button class="iconbtn" data-action="artifact" aria-label="查看文件">${icon('eye')}</button></div></div>`:'<div class="panel-card empty">当前对话暂无文件和产物。</div>';else body=sample?`<div class="panel-card"><div class="between"><h3>云端电脑 A</h3>${chip('可用','green')}</div><p>研发项目 · ${state.grants[[state.bot,'云端电脑 A','研发项目'].join('|')]?.includes('read')?'已授权读取':'未授权读取'}</p><div class="row" style="margin-top:10px">${button('查看授权','resource-auth','data-host="云端电脑 A" data-workspace="研发项目"','primary')}${button('打开电脑','preview','data-message="设计稿不会连接真实电脑。"')}</div></div>`:'<div class="panel-card"><h3>尚未指定电脑</h3><p>普通对话无需选择电脑；需要使用时再选择并授权。</p>'+button('查看授权','resource-auth')+'</div>';return `<aside id="workspace-panel" class="panel" aria-label="工作区" tabindex="-1"><div class="panel-head between"><strong>工作区</strong>${tab==='tasks'?taskBotSelector():''}<button class="iconbtn panel-close" data-action="toggle-panel" aria-label="关闭工作区" title="关闭工作区">${icon('close')}</button></div><div class="panel-tabs">${[['tasks','任务'],['files','文件'],['computer','电脑']].map(([id,label])=>`<button class="tab ${tab===id?'active':''}" data-action="right" data-value="${id}">${label}</button>`).join('')}</div><div class="panel-body ${tab==='tasks'?'task-panel-body':''}">${body}</div></aside>`}
+  function threadActions(){const thread=currentThread();return `<div class="thread-menu-wrap"><button type="button" class="btn" data-action="thread-menu" aria-label="对话操作" aria-haspopup="menu" aria-expanded="${state.threadMenu}" title="对话操作">${icon('more','ico-sm')}</button>${state.threadMenu?`<div class="thread-actions-pop" role="menu" aria-label="对话操作"><button role="menuitem" data-action="open-chat-search">${icon('search','ico-sm')}<span>搜索对话内容</span></button><button role="menuitem" data-action="show-rename">${icon('file','ico-sm')}<span>重命名</span></button>${!thread?.archived?`<button role="menuitem" data-action="pin-thread">${icon('pin','ico-sm')}<span>${thread?.pinned?'取消置顶':'置顶对话'}</span></button>`:''}<button role="menuitem" data-action="branch-thread">${icon('plus','ico-sm')}<span>从最新消息创建分支</span></button><div class="menu-divider"></div><button role="menuitem" data-action="${thread?.archived?'restore-thread':'show-archive'}">${icon('folder','ico-sm')}<span>${thread?.archived?'恢复对话':'归档对话'}</span></button></div>`:''}</div>`}
+  function renderChat(){const bot=activeBot(),sample=state.thread==='plan'&&state.bot==='morde',archived=!!currentThread()?.archived;return `<div class="workbench ${state.panelOpen?'panel-open':'panel-closed'} ${state.sidebarOpen?'sidebar-open':''}"><button type="button" class="drawer-scrim" data-action="close-drawers" aria-label="关闭侧栏"></button>${threadSidebar()}<section class="chat-main"><div class="chat-header between"><button class="iconbtn sidebar-toggle" type="button" data-action="toggle-sidebar" aria-controls="thread-sidebar" aria-label="${state.sidebarOpen?'关闭会话列表':'打开会话列表'}" aria-expanded="${state.sidebarOpen}" title="会话列表">${icon('chat')}</button><div class="grow"><h1 title="${escapeHTML(threadName())}">${escapeHTML(threadName())}</h1><p><span class="dot" style="color:#55c39a"></span> ${escapeHTML(bot.name)} · ${archived?'已归档':'当前对话'} · ${escapeHTML(currentModel())}</p></div><div class="row chat-actions">${button(icon('users','ico-sm')+'<span class="action-label">协作</span>','team','aria-label="Bot 协作" title="Bot 协作"')}<button type="button" class="btn workspace-toggle" data-action="toggle-panel" aria-controls="workspace-panel" aria-label="${state.panelOpen?'隐藏工作区':'打开工作区'}" aria-expanded="${state.panelOpen}" title="工作区">${icon('grid','ico-sm')}<span class="action-label">工作区</span></button>${threadActions()}</div></div>${state.threadSearchOpen?`<div class="chat-search"><label class="chat-search-input">${icon('search','ico-sm')}<input id="chat-search" type="search" aria-label="搜索当前对话内容" placeholder="搜索当前对话内容" value="${escapeHTML(state.chatSearch)}"></label><span id="chat-search-count" aria-live="polite">搜索当前对话</span><button class="btn ghost" data-action="next-chat-match" disabled>下一条</button><button class="iconbtn" data-action="close-chat-search" aria-label="关闭对话搜索">${icon('close')}</button></div>`:''}<div class="chat-scroll" id="chat-scroll"><div class="chat-flow">${sample?demoChat():(state.bot==='research'&&state.thread==='research-1'?researchChat():historyChat())}${deliveryMessage()}${extraMessages()}</div></div><div class="composer-wrap">${archived?`<div class="archived-banner"><span>此对话已归档，恢复后可继续交流。</span>${button('恢复对话','restore-thread')}</div>`:`<form class="composer" id="composer"><textarea name="message" aria-label="输入消息" placeholder="给 ${escapeHTML(bot.name)} 发消息，或描述你想完成的事…">${escapeHTML(state.drafts[state.bot+'|'+state.thread]||'')}</textarea><div class="composer-footer"><button type="button" class="iconbtn" data-action="attachments" title="添加附件" aria-label="添加附件">${icon('attach')}</button><button type="button" class="iconbtn" data-action="voice" title="语音输入" aria-label="语音输入">${icon('mic')}</button><button type="button" class="btn ghost" data-action="model" title="设置 Bot 默认模型（设计目标）" aria-label="设置 Bot 默认模型，当前为 ${escapeHTML(currentModel())}"><span class="model-caption"><span class="model-scope">Bot 默认 · </span>${escapeHTML(currentModel())}</span> ${icon('chevron','ico-sm')}</button><button type="button" class="btn ghost" data-action="preview" data-message="输入 / 可选择目标、技能或并行协作等指令。">/ 指令</button><button class="send" ${state.drafts[chatKey()]?.trim()?'':'disabled'} type="submit" title="发送" aria-label="发送">${icon('send')}</button></div></form><div class="composer-note">${icon('shield','ico-sm')} 资源只在你授权的范围内使用 · 示例消息仅用于预览</div>`}</div></section>${rightPanel()}</div>`}
+  function botCards(){return Object.entries(state.bots).map(([id,b])=>`<div class="card"><div class="between"><div class="row">${avatar(b.mark,b.kind)}<div><h3>${escapeHTML(b.name)}</h3><div class="tiny muted" style="margin-top:4px">${escapeHTML(b.role)}</div></div></div>${chip(b.status,b.status==='可用'?'green':'blue')}</div><p>${escapeHTML(b.desc)}</p><div class="row small subtle">${icon('spark','ico-sm')} ${escapeHTML(b.model)} <span>·</span> ${(state.threads[id]||[]).length} 个对话</div><div class="card-foot">${button('打开对话','open-bot-chat',`data-id="${id}"`)}${button('管理 Bot','bot-detail',`data-id="${id}"`)}</div></div>`).join('')}
+  function botDetail(){const b=state.bots[state.detailBot];if(!b)return '';const menu=[['profile','基本设置'],['skills','技能'],['memory','记忆'],['tools','工具与连接'],['permissions','资源权限']];let content='';if(state.botTab==='profile')content=`<div class="card"><div class="between"><div><h2>基本设置</h2><p>设置 Bot 的职责、模型和工作方式。</p></div>${button('编辑','edit-bot','', 'primary')}</div><div class="property"><span>名称</span><strong>${escapeHTML(b.name)}</strong></div><div class="property"><span>职责</span><span>${escapeHTML(b.desc)}</span></div><div class="property"><span>默认模型</span><span>${escapeHTML(b.model)}　${button('切换','model','','ghost')}</span></div><div class="property"><span>协作方式</span><span>可向有权访问的其他 Bot 委派任务</span></div><div class="property"><span>语音</span><span>未开启 · 可配置输入和回复朗读</span></div></div>`;if(state.botTab==='skills')content=`<div class="card"><div class="between"><div><h2>技能</h2><p>技能清单可读，启用与编辑仅作设计演示。</p></div>${button(icon('plus','ico-sm')+' 添加技能','skill-form','','primary')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('spark')}</span><div class="content"><h3>资料归纳</h3><p>整理内容、提取要点并保留来源。</p></div>${switchButton('skill:'+state.detailBot+':summary',state.skillEnabled['skill:'+state.detailBot+':summary']!==false,'资料归纳')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('file')}</span><div class="content"><h3>工作计划</h3><p>把目标拆成可跟踪的步骤。</p></div>${switchButton('skill:'+state.detailBot+':plan',state.skillEnabled['skill:'+state.detailBot+':plan']!==false,'工作计划')}</div><div class="callout" style="margin-top:14px">可从对话提出技能草稿，检查内容后再保存和授权。</div></div>`;if(state.botTab==='memory')content=`<div class="card"><div class="between"><div><h2>Bot 记忆</h2><p>属于 ${escapeHTML(b.name)} 的记忆，可查看、修正或删除。</p></div>${button('添加记忆','memory-form','data-mode="new"','primary')}</div>${state.detailBot==='morde'?`<div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('file')}</span><div class="content"><h3>工作偏好</h3><p>先说明结论，再列出可核对的依据。</p><div class="meta">示例内容 · 正文与编辑尚未接通</div></div>${button('编辑','memory-form','data-mode="edit"')}</div>`:'<div class="empty">这个 Bot 暂无记忆。</div>'}<div class="callout" style="margin-top:14px">个人资料和 Bot 记忆分开管理，其他 Bot 不会自动获得这里的内容。</div></div>`;if(state.botTab==='tools')content=`<div class="card"><div class="between"><div><h2>工具与连接</h2><p>为当前 Bot 查看可使用的工具和连接状态。</p></div>${button('管理连接','settings-connections','','primary')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('search')}</span><div class="content"><h3>搜索与来源</h3><p>查找信息并在结果中提供来源。</p></div>${chip('需配置','amber')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('link')}</span><div class="content"><h3>MCP 与外部应用</h3><p>按连接和 Bot 权限分别控制。</p></div>${chip('未授权')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('terminal')}</span><div class="content"><h3>文件、终端和电脑</h3><p>选择具体资源并分别授权。</p></div>${button('资源权限','resource-auth')}</div></div>`;if(state.botTab==='permissions'){const entries=Object.entries(state.grants).filter(([key,value])=>key.startsWith(state.detailBot+'|')&&value.length);content=`<div class="card"><div class="between"><div><h2>资源权限</h2><p>为这个 Bot 选择可访问的电脑和工作区。</p></div>${button('选择资源并授权','resource-auth','','primary')}</div><div class="callout">默认无权限。读取、写入、终端、界面操作相互独立；每次访问仍受你的资源权限约束。</div>${entries.length?entries.map(([key,value])=>{const [,host,workspace]=key.split('|');const labels={read:'读取',write:'写入',terminal:'终端',ui:'界面操作'};return `<div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('shield')}</span><div class="content"><h3>${escapeHTML(host)} / ${escapeHTML(workspace)}</h3><p>${value.map(v=>labels[v]).join('、')} · 预览授权</p></div>${button('管理','resource-auth',`data-host="${escapeHTML(host)}" data-workspace="${escapeHTML(workspace)}" aria-label="管理 ${escapeHTML(host)} / ${escapeHTML(workspace)} 的权限"`)}</div>`}).join(''):'<div class="empty">当前示例尚无已保存的资源授权。</div>'}</div>`;}return `${pageHead('Bot 设置',`${escapeHTML(b.name)} · 管理职责、能力和权限`,button('返回 Bot 列表','bot-list'))}<div class="detail-layout"><div class="card side-card"><div class="row" style="padding:0 8px 13px">${avatar(b.mark,b.kind)}<div><strong>${escapeHTML(b.name)}</strong><div class="tiny muted" style="margin-top:4px">${escapeHTML(b.role)}</div></div></div>${menu.map(([id,label])=>`<button class="${state.botTab===id?'active':''}" data-action="tab" data-key="botTab" data-value="${id}">${label}</button>`).join('')}</div>${content}</div>`}
+  function renderBots(){return `<div class="page"><div class="page-inner">${state.detailBot?botDetail():`${pageHead('Bot 管理','为不同工作创建 Bot，并分别设置能力和权限。',button(icon('plus','ico-sm')+' 创建 Bot','new-bot','','primary'))}<div class="section-label bot-list-heading"><h2>我的 Bot <span class="muted">${Object.keys(state.bots).length}</span></h2><span class="small subtle">模型、技能、记忆和权限可分别管理</span></div><div class="grid3">${botCards()}</div><div class="section-label"><h2>团队与群聊</h2></div><div class="card"><div class="row"><span class="list-icon">${icon('users')}</span><div class="grow"><h3>研发协作组</h3><p>将多个 Bot 组织在一起，也可在同一群聊中讨论。</p></div>${chip(Object.keys(state.bots).length+' 个 Bot','blue')}${button('查看协作组','team')}</div></div>`}</div></div>`}
+  function switchButton(id,on,label=''){return `<button class="switch ${on?'on':''}" type="button" data-action="switch" data-id="${id}" role="switch" aria-checked="${on}" aria-label="${on?'关闭':'开启'}${escapeHTML(label)}"></button>`}
+  function inboxItem(id){const approval=id==='approval',selected=state.inboxSelection===id;return `<article class="inbox-entry"><button class="inbox-item ${selected?'selected':''}" data-action="select-inbox" data-id="${id}" aria-expanded="${selected}"><span class="list-icon ${approval?'amber':''}">${icon(approval?'shield':'chat','ico-sm')}</span><span class="inbox-item-copy"><strong>${approval?'允许读取项目资料？':'确认资料整理的侧重点'}</strong><small><b class="inbox-type-inline">${approval?'权限申请':'需要回答'} · </b>${approval?'代码助手 · 项目结构检查':'研究助手 · 行业资料整理'}</small></span><span class="inbox-item-type ${approval?'amber':''}">${approval?'权限申请':'需要回答'}</span><span class="inbox-item-action">${selected?'收起':'处理'} ${icon('chevron','ico-sm')}</span></button>${selected?inboxDetail(id):''}</article>`}
+  function questionAnswerFields(){return `<fieldset class="answer-choices"><legend>选择一个回答</legend>${['业务流程','技术架构','二者都要'].map(value=>`<label class="answer-option ${state.questionChoice===value?'selected':''}"><input type="radio" name="inbox-answer" value="${value}" ${state.questionChoice===value?'checked':''}><span>${value}</span></label>`).join('')}</fieldset><label class="form-label custom-answer">或者填写其他回答<input class="input" id="question-answer" value="${escapeHTML(state.questionDraft)}" placeholder="输入你的回答" maxlength="500"></label>`}
+  function inboxDetail(id){
+    if(id==='approval'&&state.checkApproval)return `<section class="inbox-detail" aria-label="审批结果待确认">
+      <p class="inline-plan">代码助手申请本次读取「云端电脑 A / 研发项目」。刚才的决定尚未收到回执。</p>
+      <div class="inbox-actions">${button('查询处理结果','check-approval','','primary')}${button('查看原对话','go-code','','ghost')}</div></section>`;
+    if(id==='approval')return `<section class="inbox-detail" aria-label="权限申请详情"><dl class="inbox-scope"><div><dt>申请 Bot</dt><dd>代码助手</dd></div><div><dt>授权范围</dt><dd>云端电脑 A / 研发项目</dd></div><div><dt>申请操作</dt><dd>读取 · 仅本次</dd></div><div><dt>用途</dt><dd>检查项目结构</dd></div></dl><div class="inbox-actions">${button('允许本次读取','decision','data-result="allowed"','primary')}${button('拒绝本次','decision','data-result="denied"')}${button('查看原对话','go-code','','ghost')}</div></section>`;if(id==='question')return `<section class="inbox-detail" aria-label="追问详情"><div class="inbox-question"><h3>这次整理更希望侧重哪一方面？</h3>${questionAnswerFields()}</div><div class="inbox-actions">${button('提交回答','submit-inbox-answer',state.questionChoice||state.questionDraft.trim()?'':'disabled','primary')}${button('查看原对话','go-research','','ghost')}</div></section>`;return ''}
+  function renderInbox(){if(state.scene==='first-bot')return `<div class="page"><div class="page-inner">${pageHead('待处理','当前没有需要你处理的事项。')}</div></div>`;const pending=state.decision==='pending',question=state.question==='pending',ids=[...(pending?['approval']:[]),...(question?['question']:[])];if(!ids.includes(state.inboxSelection))state.inboxSelection='';let content;if(state.inboxTab==='pending')content=`<div class="inbox-queue">${ids.length?ids.map(inboxItem).join(''):'<div class="empty">没有需要你处理的事项</div>'}</div>`;else if(state.inboxTab==='updates')content=`<div class="card list-card"><div class="list-row"><span class="list-icon green">${icon('check')}</span><div class="content"><h3>汇总参考资料 · 已结束</h3><p>可在任务详情查看 Bot 报告和工作记录。</p><div class="meta">昨天 16:30 · 协作结果</div></div>${button('查看任务','task-open-page','data-id="preview-done"')}</div><div class="list-row"><span class="list-icon">${icon('calendar')}</span><div class="content"><h3>每日工作整理已完成</h3><p>结果可在任务中查看。</p><div class="meta">今天 09:00 · 计划结果</div></div>${button('查看任务','task-open-page','data-id="preview-routine"')}</div></div>`;else {const doneCards=`${!pending?`<div class="list-row"><span class="list-icon green">${icon('check')}</span><div class="content"><h3>读取项目资料</h3><p>${state.decision==='allowed'?'已允许本次读取':'已拒绝本次读取'}</p><div class="meta">代码助手 · 设计预览</div></div>${button('查看原对话','go-code')}</div>`:''}${!question?`<div class="list-row"><span class="list-icon green">${icon('check')}</span><div class="content"><h3>资料整理侧重点</h3><p>已回答：${escapeHTML(state.questionAnswer)}</p><div class="meta">研究助手 · 设计预览</div></div>${button('查看原对话','go-research')}</div>`:''}`;content=`<div class="card list-card">${doneCards||'<div class="empty">还没有已处理的示例事项。</div>'}</div>`}return `<div class="page"><div class="page-inner inbox-page">${pageHead('待处理','集中处理需要你决定的事项，保留来源和处理结果。',state.inboxTab==='updates'?button('通知设置','settings-notifications','','ghost'):'')}${tabs('inboxTab',[['pending',`待处理${pendingCount()?' · '+pendingCount():''}`],['updates','通知与结果'],['done','已处理']],state.inboxTab)}${content}</div></div>`}
+  function routineBotName(r){return state.bots[r.botId]?.name||'Bot 不可用'}
+  function routineValues(){if(state.scene==='first-bot')return state.createdRoutines;return [{name:'每日工作整理',botId:'morde',when:'每天 · 实例时区',next:'明天 09:00',enabled:state.routineEnabled},...state.createdRoutines]}
+  function routineRows(){return routineValues().map((r,i)=>`<tr><td data-label="计划"><strong>${escapeHTML(r.name)}</strong><small>${escapeHTML(routineBotName(r))} · 个人空间</small></td><td data-label="执行时间">${escapeHTML(r.when)}</td><td data-label="状态">${chip(r.enabled?'已启用':'已暂停',r.enabled?'green':'')}</td><td data-label="下次执行">${escapeHTML(r.enabled?r.next:'—')}</td><td data-label="操作"><div class="row">${button(r.enabled?'暂停':'启用','toggle-routine',`data-index="${i}"`,'ghost')}${button('详情','routine-details',`data-index="${i}"`,'ghost')}</div></td></tr>`).join('')}
+  function renderAutomation(){let content;if(state.automationTab==='routines')content=`<div class="card list-card"><table class="data-table"><thead><tr><th>计划</th><th>执行时间</th><th>状态</th><th>下次执行</th><th>操作</th></tr></thead><tbody>${routineRows()}</tbody></table></div><div class="callout" style="margin-top:14px">每个计划由选定的一个 Bot 执行，结果在任务和通知中查看。</div>`;else if(state.automationTab==='events')content=`<div class="grid2"><div class="card"><div class="between"><h3>外部事件</h3>${chip('需配置','amber')}</div><p>连接被授权的事件来源，收到事件后交给指定 Bot 处理。</p>${button('添加事件触发','event-form')}</div><div class="card"><h3>触发记录</h3><p>查看触发时间、处理状态以及关联对话。</p>${button('查看记录','preview','data-message="这里展示事件触发和处理结果。"')}</div></div>`;else if(state.automationTab==='monitor')content=`<div class="card"><div class="between"><div><h2>条件监控</h2><p>指定监控范围和条件，满足条件后由 Bot 处理并通知你。</p></div>${button('新建监控','monitor-form','','primary')}</div>${state.scene==='monitor-error'?notice('无法加载监控规则','监控服务暂时不可用，请稍后重试。','重试'):'<div class="empty">还没有监控规则。添加前先选择有权访问的数据或资源。</div>'}</div>`;else content=`<div class="card"><div class="between"><div><h2>目标</h2><p>把长期目标关联到 Bot、对话和实际任务。</p></div>${button('新建目标','goal-form','','primary')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('spark')}</span><div class="content"><h3>完善研发工作流程</h3><p>由 Morde 跟进；相关对话和任务可在目标下查看。</p></div>${chip('进行中','blue')}</div></div>`;return `<div class="page"><div class="page-inner">${pageHead('计划与目标','安排定时或条件触发的工作，也可以跟进长期目标。',state.automationTab==='routines'?button(icon('plus','ico-sm')+' 新建计划','new-routine','','primary'):'')}${tabs('automationTab',[['routines','定时计划'],['events','外部事件'],['monitor','条件监控'],['goals','目标']],state.automationTab)}${content}</div></div>`}
+  function resourceGrant(){const key=[state.grantBot,state.grantHost,state.grantWorkspace].join('|');const values=state.grantDrafts[key]||state.grants[key]||[],saved=state.grants[key]||[];const items=[['read','读取','查看此工作区的文件和内容'],['write','写入','创建或修改此工作区中的文件'],['terminal','终端','仅在有隔离保障的所选工作区运行命令'],['ui','界面操作','操作所选电脑的界面，范围须受隔离保护']];return `<div class="split"><div class="card"><div class="between"><div><h2>为 Bot 授权</h2><p>选择具体电脑和工作区，各项操作分别授权。</p></div>${saved.length?chip('已授予 '+saved.length+' 项','blue'):chip('默认无权限','blue')}</div><div class="grid2" style="margin:14px 0"><label class="form-label">选择 Bot<select class="input" data-change="grantBot">${Object.entries(state.bots).map(([id,b])=>`<option value="${id}" ${state.grantBot===id?'selected':''}>${escapeHTML(b.name)}</option>`).join('')}</select></label><label class="form-label">选择云端电脑<select class="input" data-change="grantHost"><option ${state.grantHost==='云端电脑 A'?'selected':''}>云端电脑 A</option><option ${state.grantHost==='云端电脑 B'?'selected':''}>云端电脑 B</option></select></label></div><label class="form-label" style="margin-bottom:14px">选择工作区<select class="input" data-change="grantWorkspace"><option>${escapeHTML(state.grantHost==='云端电脑 A'?'研发项目':'个人工作区')}</option></select></label><div class="checks grant-checks">${items.map(([id,label,desc])=>`<label class="check-row"><input type="checkbox" ${id!=='read'?'disabled':''} data-grant="${id}" ${values.includes(id)?'checked':''}><span><strong>${label}</strong><small>${id==='read'?desc:'暂未开放 · '+desc}</small></span></label>`).join('')}</div><div class="row" style="margin-top:15px">${button('保存授权','save-grant','','primary')}${button('撤销全部','confirm-revoke-grant',saved.length?'':'disabled','danger')}<span id="grant-save-status" class="tiny muted">${state.grantDrafts[key]?'有未保存的选择':'演示操作只改变当前预览'}</span></div></div><aside class="stack"><div class="card"><h3>权限边界与记录</h3><p>默认无权限。当前仅演示指定工作区内的只读访问。写入、终端和界面操作需分别完成隔离验证。</p><p>撤销后，后续访问应被拒绝。审批和操作记录可按 Bot、会话和资源查看。</p>${button('查看操作记录','preview','data-message="这里查看授权变更与操作记录。"','ghost')}</div></aside></div>`}
+  function renderResources(){let content;if(state.resourceTab==='permissions')content=resourceGrant();else if(state.resourceTab==='computers')content=`<div class="grid2"><div class="card computer-card"><div class="between"><div class="row"><span class="list-icon">${icon('monitor')}</span><div><h3>云端电脑 A</h3><div class="tiny muted" style="margin-top:5px">默认电脑 · 研发项目</div></div></div>${chip('运行中','green')}</div><div class="resource-facts"><div><span>工作区</span><strong>研发项目</strong></div><div><span>Bot 访问</span><strong>按 Bot 分别授权</strong></div></div><div class="row resource-actions">${button('打开电脑','preview','data-message="这里打开你的云端电脑。"','primary')}${button('Bot 授权','resource-auth','data-host="云端电脑 A" data-workspace="研发项目"')}</div></div><div class="card computer-card"><div class="between"><div class="row"><span class="list-icon">${icon('monitor')}</span><div><h3>云端电脑 B</h3><div class="tiny muted" style="margin-top:5px">个人工作区</div></div></div>${chip('已停止')}</div><div class="resource-facts"><div><span>工作区</span><strong>个人工作区</strong></div><div><span>Bot 访问</span><strong>按 Bot 分别授权</strong></div></div><div class="row resource-actions">${button('查看电脑','preview','data-message="这里显示电脑状态、工作区和操作入口。"')}${button('Bot 授权','resource-auth','data-host="云端电脑 B" data-workspace="个人工作区"')}</div></div></div>`;else if(state.resourceTab==='workspace')content=`<div class="card"><div class="between"><div><h2>工作区文件</h2><p>查看当前账户有权访问的工作区和文件。</p></div>${button('管理 Bot 权限','resource-auth')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('folder')}</span><div class="content"><h3>研发项目</h3><p>云端电脑 A · 最近同步：今天 09:30</p></div>${button('打开','preview','data-message="这里展示工作区目录、文件预览与产物。"')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('folder')}</span><div class="content"><h3>个人工作区</h3><p>云端电脑 B</p></div>${button('打开','preview','data-message="这里展示该工作区的文件。"')}</div></div>`;else content=`<div class="split"><div class="card"><div class="between"><div><h2>本机文件夹同步</h2><p>手动将选定文件夹单向同步到默认云端电脑。</p></div>${button(icon('plus','ico-sm')+' 选择文件夹','sync-setup','','primary')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('folder')}</span><div class="content"><h3>研发项目</h3><p>本机文件夹 → 默认电脑 / workspace / project / 研发项目</p><div class="meta">上次同步：今天 09:30 · 有 2 项本机变化待同步</div></div>${chip('待同步','amber')}${button('同步','sync-confirm')}</div><div class="callout" style="margin-top:14px">每次由你手动发起。云端变化不会反向修改本机；遇到冲突时保留内容并提示。</div></div><div class="card"><h3>同步结果</h3><p>查看新增、修改、删除、冲突和失败的明细。</p>${button('查看记录','preview','data-message="这里查看同步差异、冲突和历史记录。"')}</div></div>`;return `<div class="page"><div class="page-inner">${pageHead('电脑与文件','管理云端电脑、工作区和本机文件夹同步。')}${tabs('resourceTab',[['computers','云端电脑'],['workspace','工作区文件'],['sync','本机文件同步'],['permissions','Bot 资源权限']],state.resourceTab)}${content}</div></div>`}
+  function renderProjects(){
+    if(!state.selectedProject)return `<div class="page"><div class="page-inner">${pageHead('项目','把对话、Bot 和资源组织在项目中，按需与成员共享。',button(icon('plus','ico-sm')+' 新建项目','project-form','','primary'))}<div class="grid3"><div class="card"><div class="between"><span class="list-icon">${icon('folder')}</span>${chip('团队项目','blue')}</div><h3 style="margin-top:16px">研发项目</h3><p>与项目成员和 Bot 一起跟进研发工作。</p><div class="row small subtle">${icon('users','ico-sm')} 2 位成员 · 2 个 Bot</div><div class="card-foot">${button('进入项目','project-open','data-id="研发项目"','primary')}</div></div><div class="card"><div class="between"><span class="list-icon green">${icon('folder')}</span>${chip('个人项目')}</div><h3 style="margin-top:16px">个人资料整理</h3><p>整理个人工作资料和相关对话。</p><div class="row small subtle">${icon('users','ico-sm')} 仅自己可见</div><div class="card-foot">${button('进入项目','project-open','data-id="个人资料整理"')}</div></div></div><div class="callout" style="margin-top:16px">项目共享范围和资源权限需要分别设置。</div></div></div>`;
+    const shared=state.selectedProject==='研发项目',name=escapeHTML(state.selectedProject),workspace=shared?'研发项目':'个人工作区',host=shared?'云端电脑 A':'云端电脑 B',resourceAttrs=`data-host="${host}" data-workspace="${workspace}"`;
+    const sections=shared?[['overview','概览'],['conversations','共享对话'],['members','成员'],['resources','资源']]:[['overview','概览'],['conversations','项目对话'],['resources','资源']];
+    let content='';
+    if(state.projectTab==='overview')content=`<div class="grid2"><div class="card"><h2>${shared?'项目协作':'个人项目'}</h2><p>${shared?'项目成员在共享对话中与指定 Bot 协作，查看任务与结果。':'项目内容仅自己可见，可在项目对话中与 Bot 协作。'}</p><div class="row">${chip(shared?'2 位成员':'仅自己可见','blue')}${chip(shared?'2 个 Bot':'1 个 Bot','blue')}</div></div><div class="card"><h2>项目资源</h2><p>${escapeHTML(host)} / ${escapeHTML(workspace)} · Bot 访问需要单独授权。</p>${button('查看资源','tab','data-key="projectTab" data-value="resources"')}</div></div>`;
+    else if(state.projectTab==='conversations')content=`<div class="card"><div class="between"><div><h2>${shared?'共享对话':'项目对话'}</h2><p>${shared?'共享 Bot 暂未开放。项目资源需单独授权。':'仅自己可见。项目 Bot 暂未开放。'}</p></div>${button('预览新建对话','project-chat')}</div>${shared?`<div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('chat')}</span><div class="content"><h3>项目周会与问题跟进</h3><p>项目成员和指定 Bot · 示例对话</p></div>${button('查看示例','preview','data-message="这里展示成员可见的共享对话。"')}</div>`:'<div class="empty">暂无项目对话。</div>'}</div>`;
+    else if(state.projectTab==='members'&&shared)content=`<div class="card"><h2>项目成员</h2><p>成员的访问范围由项目角色控制。</p><div class="list-row" style="padding-inline:0">${avatar('李','user mini')}<div class="content"><h3>李先生</h3><p>项目负责人</p></div>${chip('负责人','blue')}</div><div class="list-row" style="padding-inline:0">${avatar('周','user mini')}<div class="content"><h3>周同事</h3><p>项目成员</p></div>${chip('成员')}</div></div>`;
+    else content=`<div class="card"><h2>项目资源</h2><p>${escapeHTML(host)} / ${escapeHTML(workspace)}</p><div class="inbox-hint">项目可见不代表 Bot 已获得资源访问权限。</div><div class="row" style="margin-top:15px">${button('查看 Bot 授权','resource-auth',resourceAttrs,'primary')}</div></div>`;
+    return `<div class="page"><div class="page-inner">${pageHead(name,shared?'项目成员、共享对话和项目资源。':'仅自己可见的项目。',button('返回项目列表','project-back'))}${tabs('projectTab',sections,state.projectTab)}${content}</div></div>`
+  }
+  function renderSettings(){let content;if(state.settingsTab==='models')content=`<div class="card"><div class="between"><div><h2>模型与额度</h2><p>管理可供 Bot 选择的模型，查看使用情况。</p></div>${button('添加模型','model-form','','primary')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('spark')}</span><div class="content"><h3>DeepSeek</h3><p>示例模型 · Morde、研究助手、代码助手可选</p><div class="meta">状态和用量展示以实际连接为准</div></div>${chip('已配置','green')}${button('管理连接','model-config')}</div><div class="callout" style="margin-top:14px">模型可用性、额度和实际费用以连接与账单为准。</div></div>`;else if(state.settingsTab==='connections')content=`<div class="card"><div class="between"><div><h2>工具与连接</h2><p>集中管理 MCP、搜索服务和外部应用的连接状态。</p></div>${button('添加连接','connection-form','','primary')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('link')}</span><div class="content"><h3>MCP 工具</h3><p>连接后仍需为具体 Bot 和资源授予权限。</p></div>${chip('未连接')}${button('配置','connection-form')}</div><div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('search')}</span><div class="content"><h3>搜索服务</h3><p>用于查找资料并返回可核对来源。</p></div>${chip('需配置','amber')}${button('配置','connection-form','data-mode="search"')}</div></div>`;else if(state.settingsTab==='personal')content=`<div class="card"><h2>个人资料与偏好</h2><p>这些信息属于你的账户，可选择哪些内容允许 Bot 使用。</p><div class="property"><span>称呼</span><strong>李先生</strong></div><div class="property"><span>沟通偏好</span><span>先给结论，再列出必要依据。</span></div>${button('编辑资料','profile-form','','primary')}</div>`;else if(state.settingsTab==='notifications')content=`<div class="card"><h2>通知设置</h2><p>选择希望收到的任务和计划通知；关闭通知不会移除待处理事项。</p><div class="property"><span>刘海待处理提醒<small class="notch-pref-desc">主窗口收起后，在屏幕顶部显示待处理数量。</small></span><div>${switchButton('notch-enabled',state.skillEnabled['notch-enabled']!==false,'刘海待处理提醒')}</div></div>${[['notify-approval','审批与追问'],['notify-result','任务结果与失败'],['notify-schedule','计划与触发结果']].map(([id,label])=>`<div class="property"><span>${label}</span><div>${switchButton(id,state.skillEnabled[id]!==false,label)}</div></div>`).join('')}</div>`;else content=`<div class="card"><h2>账户与设备</h2><p>管理账户、登录设备和安全设置。</p><div class="property"><span>当前账户</span><strong>李先生 · 示例账号</strong></div><div class="property"><span>当前设备</span><span>PC 客户端</span></div>${button('管理设备','device-details')}</div>`;const menu=[['models','模型与额度'],['connections','工具与连接'],['personal','个人资料'],['notifications','通知'],['account','账户与设备']];return `<div class="page"><div class="page-inner">${pageHead('设置与授权','账户、模型和连接均在 Morde 中管理。')}<div class="detail-layout"><div class="card side-card">${menu.map(([id,label])=>`<button class="${state.settingsTab===id?'active':''}" data-action="tab" data-key="settingsTab" data-value="${id}">${label}</button>`).join('')}</div>${content}</div></div></div>`}
+  let modalReturnFocus=null,modalGeneration=0;
+  function closeModal(){const target=modalReturnFocus;modalReturnFocus=null;modalGeneration++;$('#modal-root').innerHTML='';if(target&&target.isConnected)target.focus({preventScroll:true})}
+  function showModal(title,subtitle,body,footer='',wide=false){if(!$('#modal-root .modal'))modalReturnFocus=document.activeElement;const generation=++modalGeneration;$('#modal-root').innerHTML=`<div class="modal-wrap" data-action="backdrop"><section class="modal ${wide?'wide':''}" role="dialog" aria-modal="true" aria-label="${escapeHTML(title)}" tabindex="-1"><div class="modal-header between"><div><h2>${title}</h2><p>${subtitle}</p></div><button class="iconbtn" data-action="close-modal" aria-label="关闭">${icon('close')}</button></div><div class="modal-body">${body}</div><div class="modal-footer">${footer||button('关闭','close-modal')}</div></section></div>`;setTimeout(()=>{if(generation!==modalGeneration)return;const dialog=$('#modal-root .modal');if(!dialog)return;(dialog.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')||dialog.querySelector('button:not([disabled])')||dialog).focus({preventScroll:true})},0)}
+  function showGuide(){const items=[['chat','对话与多 Bot','切换 Bot、会话，查看对话、文件与电脑'],['tasks','任务列表','按 Bot 查看运行中的任务和已结束的任务'],['bots','Bot 管理','创建 Bot，查看模型、技能、记忆、工具与权限'],['projects','项目协作','项目、成员、共享对话与资源'],['inbox','待处理','审批、追问、通知与结果'],['automation','计划与目标','目标、定时计划、事件与条件监控'],['resources','电脑与文件','电脑、工作区、本机同步、四类 Bot 权限'],['settings','设置与授权','模型、额度、连接、资料、通知及设备']];showModal('功能导览','点击进入各区域；所有数据和操作均为设计演示。',`<div class="guide-grid">${items.map(([id,title,desc])=>`<button class="guide-link" data-action="guide-nav" data-page="${id}"><strong>${title}</strong><small>${desc}</small></button>`).join('')}</div><div class="callout">界面演示包含规划中的功能。模型写入、项目共享、技能与记忆编辑仍须核验接口和权限。</div>`,button('开始查看','close-modal','','primary'),true)}
+  function showNewBot(edit=false){const b=state.bots[state.detailBot]||activeBot();showModal(edit?'编辑 Bot':'创建 Bot','设置名字、职责和模型；新 Bot 默认没有电脑和文件权限。',`<label class="form-label">Bot 名称<input class="input" id="bot-name" value="${edit?escapeHTML(b.name):''}" placeholder="例如：研究助手" maxlength="30"></label><label class="form-label">职责说明<textarea class="input" id="bot-desc" placeholder="告诉它主要负责什么">${edit?escapeHTML(b.desc):''}</textarea></label><label class="form-label">默认模型<select class="input" id="bot-model"><option ${!edit||b.model==='DeepSeek'?'selected':''}>DeepSeek</option><option ${edit&&b.model==='其他已配置模型'?'selected':''}>其他已配置模型</option></select></label><div class="callout">创建后可继续配置技能、记忆、工具、协作关系和资源权限。</div>`,`${button('取消','close-modal')}${button(edit?'保存':'创建 Bot','save-bot',`data-edit="${edit?'1':'0'}"`,'primary')}`)}
+  function showModel(){
+    const bot=state.page==='bots'&&state.detailBot?state.bots[state.detailBot]:activeBot();
+    const models=['DeepSeek','其他已配置模型'];
+    showModal('设置 Bot 默认模型','影响 '+escapeHTML(bot.name)+' 的后续请求。仅演示设置，已发送的消息不变。',models.map(name=>`<label class="check-row"><input type="radio" name="model" value="${name}" ${name===bot.model?'checked':''}><span>${name}</span></label>`).join(''),button('取消','close-modal')+button('设为 Bot 默认','save-model','','primary'));
+  }
+  function showRoutine(){
+    showModal('新建定时计划','选择一个执行 Bot，创建后核对启用状态和下次执行时间。',`
+      <label class="form-label">计划名称<input class="input" id="routine-name" maxlength="120" placeholder="例如，每日整理"></label>
+      <label class="form-label">执行 Bot<select class="input" id="routine-bot">${Object.entries(state.bots).map(([id,b])=>`<option value="${id}">${escapeHTML(b.name)}</option>`).join('')}</select></label>
+      <label class="form-label">执行内容<textarea class="input" id="routine-instruction" maxlength="20000" placeholder="描述 Bot 需要完成的工作"></textarea></label>
+      <div class="grid2"><label class="form-label">重复方式<select class="input" id="routine-frequency"><option value="daily">每天</option><option value="once">单次</option></select></label>
+      <label class="form-label">执行时间<input class="input" id="routine-time" type="time" value="09:00"></label></div>
+      <p class="small subtle" id="routine-hint">按 Bot 实例时区执行。</p>`,
+      button('取消','close-modal')+button('创建计划','save-routine','','primary'));
+  }
+  function saveRoutine(){
+    const name=$('#routine-name').value.trim(),instruction=$('#routine-instruction').value.trim(),botId=$('#routine-bot').value;
+    const time=$('#routine-time').value,once=$('#routine-frequency').value==='once';
+    if(!name)return formProblem('routine-name','请填写计划名称。');
+    if(!state.bots[botId])return formProblem('routine-bot','请选择执行 Bot。');
+    if(!instruction)return formProblem('routine-instruction','请填写执行内容。');
+    if(!time)return formProblem('routine-time','请选择执行时间。');
+    if(once&&!(Date.parse(time)>Date.now()))return formProblem('routine-time','请设置晚于当前时间的执行时间。');
+    state.createdRoutines.push({name,botId,when:once?'单次 · 本机时间':'每天 · 实例时区',next:once?time.replace('T',' '):time,enabled:true});
+    closeModal();render();toast('已在预览中创建计划，不会实际执行');
+  }
+  function showSync(){showModal('选择本机文件夹','每次由你手动同步到默认云端电脑。',`<label class="form-label">本机文件夹<div class="row"><input class="input" id="sync-folder" placeholder="示例：研发项目"><button class="btn" data-action="preview" data-message="设计预览不读取本机文件夹。">选择文件夹</button></div></label><label class="form-label">项目名<input class="input" placeholder="默认使用文件夹名"></label><div class="callout">目标：默认电脑的 ~/workspace/project/项目名/。保留相对目录；冲突时保留内容并提示。</div>`,`${button('取消','close-modal')}${button('确认范围','preview','data-message="设计预览不会读取或同步本机文件。"','primary')}`)}
+  function researchChat(){return `<div class="date">今天 · 10:22</div><div class="user-message"><div class="user-bubble">请整理行业资料，给我可以核对的出处。</div></div><div class="message-row">${avatar('研','research')}<div class="message-content"><div class="message-meta"><strong>研究助手</strong> · 10:24</div><div class="message-box"><p>你希望侧重业务流程、技术架构，还是二者兼顾？我会保留可核对的出处。</p></div></div></div>${state.question==='answered'?`<div class="user-message"><div class="user-bubble">${escapeHTML(state.questionAnswer)}</div></div>`:''}`}
+
+  function showArtifact(){showModal('资料摘要.md','研究助手 · 示例产物 · 结果待核验',`<div class="row">${chip('协作结果','blue')}${chip('待核验','amber')}</div><div class="card"><h3>资料摘要</h3><p>1. 先梳理目标与现有流程。<br>2. 明确任务分工与人工决策点。<br>3. 为每项结果保留来源和验证方式。</p></div><div class="card"><h3>可核对的依据</h3><p>示例资料 A · 项目目标说明<br>示例资料 B · 工作流程记录<br>示例资料 C · 协作方式说明</p></div><div class="callout">预览、来源、文件位置和评论均在当前授权范围内查看；此处内容为合成示例。</div>`,button('关闭','close-modal','','primary'),true)}
+  function showTeam(){showModal('Bot 协作','查看当前团队、职责与协作方式。',`<div class="card list-card">${Object.entries(state.bots).map(([id,b])=>`<div class="list-row">${avatar(b.mark,b.kind)}<div class="content"><h3>${escapeHTML(b.name)}</h3><p>${id===state.bot?'当前 Bot · ':''}${escapeHTML(b.desc)}</p></div>${chip('示例成员')}</div>`).join('')}</div><div class="callout">可在群聊中 @ 指定 Bot，也可由主 Bot 私下委派；成员、对话与资源各自遵守授权。</div>`,`${button('关闭','close-modal')}${button('发起群聊','group-chat','','primary')}`,true)}
+  function showRenameThread(){showModal('重命名对话','修改名称不会改变对话内容。',`<label class="form-label">对话名称<input class="input" id="thread-name" value="${escapeHTML(threadName())}" maxlength="50"></label>`,`${button('取消','close-modal')}${button('保存名称','rename-thread','','primary')}`);$('.modal')?.classList.add('compact')}
+  function showArchiveThread(){showModal('归档这个对话？','归档后可在对话列表的「已归档」中找回。',`<p class="small subtle">${escapeHTML(threadName())}</p><div class="inbox-hint">对话记录会保留；恢复后可以继续交流。</div>`,`${button('取消','close-modal')}${button('归档对话','archive-confirm','','primary')}`);$('.modal')?.classList.add('compact')}
+  function showProfileForm(){showModal('编辑个人资料','个人资料的使用范围需要由你选择。',`<label class="form-label">称呼<input class="input" value="李先生"></label><label class="form-label">沟通偏好<textarea class="input">先给结论，再列出必要依据。</textarea></label><label class="check-row"><input type="checkbox"><span><strong>允许指定 Bot 使用这些资料</strong><small>使用前还需选择具体 Bot。</small></span></label>`,`${button('取消','close-modal')}${button('保存','prototype-save','','primary')}`)}
+  function showDevices(){showModal('账户与设备','查看已登录设备和最近活动。',`<div class="list-row" style="padding-inline:0"><span class="list-icon">${icon('monitor')}</span><div class="content"><h3>当前 PC 客户端</h3><p>当前设备 · 示例会话</p></div>${chip('当前设备','blue')}</div><div class="inbox-hint">其他设备的会话状态以账户实际登录信息为准。</div>`,button('关闭','close-modal'))}
+  function showProjectForm(){showModal('新建项目','先确定项目名称和可见范围，之后再选择成员与资源。',`<label class="form-label">项目名称<input class="input" placeholder="例如：研发项目" maxlength="50"></label><label class="form-label">项目说明<textarea class="input" placeholder="这个项目希望完成什么"></textarea></label><fieldset class="answer-choices"><legend>可见范围</legend><label class="answer-option"><input type="radio" name="project-visibility" checked><span>仅自己</span></label><label class="answer-option"><input type="radio" name="project-visibility"><span>邀请成员协作</span></label></fieldset><div class="inbox-hint">共享对话和资源仍需分别选择访问范围。</div>`,`${button('取消','close-modal')}${button('创建项目','prototype-save','','primary')}`)}
+  function showModelConfig(){showModal('管理模型连接','查看或修改当前模型连接的示例配置。',`<label class="form-label">连接名称<input class="input" value="DeepSeek"></label><label class="form-label">服务地址<input class="input" placeholder="示例地址"></label><label class="form-label">访问凭据<input class="input" type="password" placeholder="预览中请勿输入真实密钥" disabled></label><div class="callout">连接状态与用量以实际接入结果为准。</div>`,`${button('取消','close-modal')}${button('保存更改','prototype-save','','primary')}`)}
+  function snapshotConversation(){return [...document.querySelectorAll('.chat-flow > .user-message,.chat-flow > .message-row')].map(el=>{if(el.matches('.user-message'))return {role:'user',text:$('.user-bubble',el)?.textContent.trim()||''};const copy=$('.message-box',el)?.cloneNode(true);if(!copy)return null;copy.querySelectorAll('button,.approval,.inline-progress').forEach(node=>node.remove());return {role:'assistant',name:$('.message-meta strong',el)?.textContent.trim()||activeBot().name,text:copy.textContent.replace(/\s+/g,' ').trim()}}).filter(item=>item?.text)}
+  function closeThreadMenu(){state.threadMenu=false;$('.thread-actions-pop')?.remove();$('[data-action="thread-menu"]')?.setAttribute('aria-expanded','false')}
+  function prepareThreadModal(){closeThreadMenu();$('[data-action="thread-menu"]')?.focus({preventScroll:true})}
+  function updateChatSearch(){const q=state.chatSearch.trim().toLocaleLowerCase(),messages=[...document.querySelectorAll('.chat-flow .user-bubble,.chat-flow .message-box')];let hits=0;messages.forEach(el=>{const match=!!q&&el.textContent.toLocaleLowerCase().includes(q);el.classList.toggle('search-hit',match);el.classList.remove('search-current');if(match)hits++});const count=$('#chat-search-count'),next=$('[data-action="next-chat-match"]');if(count)count.textContent=q?`${hits} 条匹配`:'搜索当前对话';if(next)next.disabled=!hits;state.searchIndex=0}
+  function nextChatMatch(){const matches=[...document.querySelectorAll('.chat-flow .search-hit')];if(!matches.length)return;matches.forEach(el=>el.classList.remove('search-current'));const match=matches[state.searchIndex%matches.length];match.classList.add('search-current');match.scrollIntoView({block:'center',behavior:'auto'});state.searchIndex=(state.searchIndex+1)%matches.length}
+  function showAttachments(){showModal('添加到对话','选择消息附件或引用已授权的工作区文件。',`<div class="grid2"><button class="guide-link" data-action="preview" data-message="设计预览不会读取本机文件。"><strong>选择本机文件</strong><small>文档、图片等 · 展示选择与上传状态</small></button><button class="guide-link" data-action="preview" data-message="设计预览不会读取工作区文件。"><strong>引用工作区文件</strong><small>选择已有权限的文件或目录</small></button></div><div class="callout">发送前可查看文件名与范围；实际支持的类型和大小取决于接入能力。</div>`,button('关闭','close-modal'))}
+  function showVoice(){showModal('语音与朗读','语音输入和回复朗读的设计入口。',`<div class="property"><span>语音输入</span><span>听写后先填入输入框，可检查再发送。</span></div><div class="property"><span>回复朗读</span><span>按 Bot 选择可用的语音服务。</span></div><div class="callout">实际可用性取决于系统和所选服务；使用外部服务前需要明确内容去向。</div>`,button('关闭','close-modal'))}
+  function showRoutineDetails(index){const r=routineValues()[index];if(!r){toast('计划不存在');return}const history=index===0&&state.scene!=='first-bot'?`<div class="list-row" style="padding-inline:0"><span class="list-icon green">${icon('check')}</span><div class="content"><h3>今天 09:00 · 已完成</h3><p>在任务中核对执行情况。</p></div>${button('查看运行记录','task-open-page','data-id="preview-routine"')}</div>`:'<p class="subtle small">暂无运行记录。</p>';showModal('计划详情',`${escapeHTML(r.name)} · ${escapeHTML(routineBotName(r))}`,`<div class="property"><span>执行时间</span><strong>${escapeHTML(r.when)}</strong></div><div class="property"><span>执行 Bot</span><span>${escapeHTML(routineBotName(r))}</span></div><div class="property"><span>状态</span><span>${chip(r.enabled?'已启用':'已暂停',r.enabled?'green':'')}</span></div><div class="section-label"><h2>最近运行</h2></div>${history}`,`${button('关闭','close-modal')}${button('立即运行','preview','data-message="设计预览不会实际触发计划。"','primary')}`)}
+  function showGroup(project=false){showModal(project?'新建项目共享对话':'发起 Bot 群聊',project?'演示项目权限开放后的布局，不会建立真实对话。':'选择参加群聊的 Bot 和协作方式。',`<label class="form-label">对话名称<input class="input" placeholder="例如：研发协作讨论"></label><div class="form-label">参与 Bot</div><div class="checks">${Object.entries(state.bots).map(([id,b],i)=>`<label class="check-row"><input type="checkbox" ${i<2?'checked':''}><span><strong>${escapeHTML(b.name)}</strong><small>${escapeHTML(b.role)}</small></span></label>`).join('')}</div><label class="form-label">回复方式<select class="input"><option>由主 Bot 协调，@ 指定 Bot</option><option>每次由用户指定</option></select></label><label class="form-label">共享说明<textarea class="input" placeholder="例如：讨论目标、约定和可用上下文"></textarea></label><div class="callout">群聊中的 Bot 各自使用自己的模型、技能和授权。项目对话还受成员权限约束。</div>`,`${button('取消','close-modal')}${button('创建对话','prototype-save','','primary')}`,true)}
+  function showForm(kind,mode=''){const bodies={
+    skill:['添加技能','技能由当前 Bot 使用；检查内容后启用。',`<label class="form-label">技能名称<input class="input" placeholder="例如：资料归纳"></label><label class="form-label">用途与步骤<textarea class="input" placeholder="描述何时使用、步骤和结果要求"></textarea></label><label class="form-label">来源<select class="input"><option>创建新技能</option><option>从对话草拟</option><option>导入本地技能</option></select></label><div class="callout">可在保存前审阅、编辑并决定是否启用。</div>`],
+    memory:[mode==='new'?'添加 Bot 记忆':'编辑 Bot 记忆','记忆属于当前 Bot，可随时修改或删除。',`<label class="form-label">标题<input class="input" value="${mode==='new'?'':'工作偏好'}" placeholder="例如：工作偏好"></label><label class="form-label">内容<textarea class="input" placeholder="填写希望 Bot 记住的内容">${mode==='new'?'':'先说明结论，再列出可核对的依据。'}</textarea></label><div class="callout">个人资料与 Bot 记忆独立；保存前可核对内容与使用范围。</div>`],
+    event:['添加事件触发','收到符合条件的事件后交给一个 Bot 处理。',`<label class="form-label">名称<input class="input" placeholder="例如：收到新事件"></label><label class="form-label">事件来源<select class="input"><option>选择已授权的来源</option><option>配置新的连接</option></select></label><label class="form-label">过滤条件<textarea class="input" placeholder="例如：只处理指定项目的事件"></textarea></label><label class="form-label">执行 Bot<select class="input">${Object.values(state.bots).map(b=>`<option>${escapeHTML(b.name)}</option>`).join('')}</select></label><div class="callout">新触发器创建后可先暂停，确认来源、执行内容和通知范围。</div>`],
+    monitor:['新建条件监控','监控授权范围内的对象，满足条件时触发。',`<label class="form-label">监控名称<input class="input" placeholder="例如：工作区变化提醒"></label><label class="form-label">监控对象<select class="input"><option>选择已授权资源</option><option>研发项目工作区</option></select></label><label class="form-label">触发条件<textarea class="input" placeholder="描述需要关注的变化"></textarea></label><label class="form-label">执行 Bot<select class="input">${Object.values(state.bots).map(b=>`<option>${escapeHTML(b.name)}</option>`).join('')}</select></label><label class="form-label">通知方式<select class="input"><option>待处理与通知</option><option>仅记录结果</option></select></label>`],
+    goal:['新建目标','为目标设置完成标准，并关联负责的 Bot。',`<label class="form-label">目标名称<input class="input" placeholder="例如：完善研发工作流程"></label><label class="form-label">完成标准<textarea class="input" placeholder="怎样才算完成"></textarea></label><label class="form-label">负责 Bot<select class="input">${Object.values(state.bots).map(b=>`<option>${escapeHTML(b.name)}</option>`).join('')}</select></label><label class="form-label">关联空间<select class="input"><option>个人空间</option><option>研发项目</option></select></label>`],
+    model:['添加模型连接','配置模型后，可为不同 Bot选择。',`<label class="form-label">连接名称<input class="input" placeholder="示例名称"></label><label class="form-label">服务类型<select class="input"><option>选择模型服务</option><option>OpenAI 兼容接口</option><option>其他可用服务</option></select></label><label class="form-label">服务地址<input class="input" placeholder="仅设计示例"></label><label class="form-label">访问凭据<input class="input" type="password" placeholder="预览中请勿输入真实密钥" disabled></label><div class="callout">凭据由服务端管理；可配置模型授权与额度，实际连接需另行验证。</div>`],
+    connection:['添加工具连接','连接与 Bot 的具体使用权限分别管理。',`<label class="form-label">连接名称<input class="input" placeholder="示例连接"></label><label class="form-label">连接类型<select class="input"><option ${mode==='search'?'':'selected'}>MCP 工具</option><option ${mode==='search'?'selected':''}>搜索服务</option><option>外部应用</option></select></label><label class="form-label">连接方式<select class="input"><option>选择可用方式</option><option>本地服务</option><option>远程服务</option></select></label><label class="form-label">允许使用的 Bot<select class="input"><option>创建后逐个授权</option><option>选择指定 Bot</option></select></label><div class="callout">连接后仍需分别确认目标资源与操作权限；外部服务可能有额外条件。</div>`]
+  };const data=bodies[kind];showModal(data[0],data[1],data[2],`${button('取消','close-modal')}${button('保存','prototype-save','','primary')}`)}
+  let notchReturnFocus=null;
+  function pendingItems(){return [
+    ...(state.decision==='pending'?[{id:'approval',type:'权限申请',title:'允许读取项目资料？',source:'代码助手 · 项目结构检查',color:'amber',icon:'shield'}]:[]),
+    ...(state.question==='pending'?[{id:'question',type:'需要回答',title:'确认资料整理的侧重点',source:'研究助手 · 行业资料整理',color:'blue',icon:'chat'}]:[])
+  ]}
+  function renderNotchPreview(){const items=pendingItems(),count=items.length,enabled=state.skillEnabled['notch-enabled']!==false;$('#notch-root').innerHTML=`<div class="notch-demo" role="dialog" aria-modal="true" aria-label="macOS 刘海提醒预览" tabindex="-1"><div class="mac-preview-bar"><span class="mac-apple" aria-hidden="true">●</span><span class="mac-menu-strong">Finder</span><span class="mac-menu-extra">文件</span><span class="mac-menu-extra">编辑</span><span class="mac-menu-extra">显示</span><div class="mac-bar-spacer"></div><span class="mac-menu-extra">Wi-Fi</span><span>周日 10:18</span></div><div class="notch-hardware" aria-hidden="true"><span></span></div>${enabled?`<div class="notch-anchor"><button class="notch-indicator" data-action="notch-toggle" aria-label="Morde，${state.notchOffline?'连接已断开':count?count+' 项待处理':'没有待处理事项'}" aria-expanded="${state.notchOpen}" aria-controls="notch-popover"><img src="../images/morde-logo-reference.png" alt="">${state.notchOffline?'<span class="notch-count offline">!</span>':count?`<span class="notch-count">${count>99?'99+':count}</span>`:''}</button>${state.notchOpen?`<div class="notch-pop" id="notch-popover" role="region" aria-label="刘海待处理列表"><div class="notch-pop-head"><div><strong>待处理</strong><span>${state.notchOffline?'连接已断开 · 暂无法更新':`${count} 项需要你处理`}</span></div><button class="notch-pop-link" data-action="notch-open-all">打开 Morde ${icon('right','ico-sm')}</button></div><div class="notch-items">${state.notchOffline?`<div class="notch-empty notch-offline">${icon('link','ico-lg')}<strong>暂时无法更新待处理事项</strong><span>请检查网络，恢复连接后会重新更新。</span></div>`:items.length?items.map(item=>`<button class="notch-item" data-action="notch-open-item" data-id="${item.id}"><span class="notch-item-icon ${item.color}">${icon(item.icon,'ico-sm')}</span><span class="notch-item-text"><strong>${item.title}</strong><small>${item.source}</small><em>${item.type} · 等待处理</em></span>${icon('right','ico-sm')}</button>`).join(''):`<div class="notch-empty">${icon('check','ico-lg')}<strong>没有待处理事项</strong><span>有新的审批或问题时会显示在这里。</span></div>`}</div>${items.length&&!state.notchOffline?`<div class="notch-pop-foot"><button class="notch-view-all" data-action="notch-open-all">查看全部待处理 ${icon('right','ico-sm')}</button></div>`:''}</div>`:''}</div>`:`<div class="notch-disabled">刘海待处理提醒已关闭 <button data-action="notch-settings">去设置</button></div>`}<div class="notch-demo-note"><div class="notch-note-heading"><span class="notch-note-tag">设计预览</span><strong>主窗口已收起</strong></div><p>应用仍在运行。点击刘海左侧的 Morde 图标，可查看需要你处理的事项。</p><div class="notch-note-footer"><span>仅模拟效果，不会操作真实窗口</span><div class="notch-note-actions"><button class="btn ghost" data-action="notch-simulate-connection">${state.notchOffline?'模拟恢复连接':'模拟断线'}</button><button class="btn" data-action="notch-exit">返回 Morde</button></div></div></div></div>`}
+  function openNotchPreview(){notchReturnFocus=document.activeElement;state.notchPreview=true;state.notchOpen=false;state.notchOffline=false;$('.app').inert=true;renderNotchPreview();($('.notch-indicator')||$('[data-action="notch-settings"]'))?.focus({preventScroll:true})}
+  function closeNotchPreview(){const target=notchReturnFocus;state.notchPreview=false;state.notchOpen=false;notchReturnFocus=null;$('#notch-root').innerHTML='';$('.app').inert=false;if(target?.isConnected)target.focus({preventScroll:true})}
+  function dismissNotchPopover(){state.notchOpen=false;$('.notch-pop')?.remove();$('.notch-indicator')?.setAttribute('aria-expanded','false')}
+  function closeBotMenu(){state.botMenu=false;$('.bot-select .pop')?.remove();$('.bot-select > button')?.setAttribute('aria-expanded','false')}
+  function setPage(page){
+    if(!pages[page])return;
+    if(page!=='chat'&&['empty','loading','bot-error'].includes(state.scene)){
+      changeScene(page);return
+    }
+    if(page!=='chat'&&compactLayout.matches)state.panelOpen=false;
+    state.page=page;state.botMenu=false;state.threadMenu=false;state.sidebarOpen=false;if(page==='bots')state.detailBot='';if(page==='tasks')state.taskSelected='';render()}
+  document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
+    if(a==='scenes'){showScenes();return}
+    if(a==='scene'){changeScene(el.dataset.id);return}
+    if(a==='recover'){
+      if(state.scene==='task-stale'){
+        state.scene='chat';render();($('.task-detail-back')||$('.task-bot-filter select'))?.focus({preventScroll:true});
+      }else if(state.scene==='monitor-error'){
+        state.scene='automation';render();$('[data-action="monitor-form"]')?.focus({preventScroll:true});
+      }else{changeScene('chat')}
+      return;
+    }
+    if(a==='check-approval'){
+      state.checkApproval=false;state.decision='allowed';state.inboxSelection='';render();
+      toast('已查到原申请的回执，本次读取已允许。');$('.inbox-item')?.focus();return
+    }
+    if(a==='check-delivery'){
+      state.delivery='accepted';render();$('#composer textarea')?.focus({preventScroll:true});return
+    }
+
+    if(a==='backdrop'){if(event.target===el)closeModal();return}
+    if(a==='close-modal'){closeModal();return}
+    if(a==='notch-preview'){closeModal();openNotchPreview();return}
+    if(a==='notch-toggle'){state.notchOpen=!state.notchOpen;renderNotchPreview();$('.notch-indicator')?.focus({preventScroll:true});return}
+    if(a==='notch-simulate-connection'){state.notchOffline=!state.notchOffline;renderNotchPreview();$('[data-action="notch-simulate-connection"]')?.focus({preventScroll:true});return}
+    if(a==='notch-exit'){closeNotchPreview();return}
+    if(a==='notch-settings'){closeNotchPreview();state.page='settings';state.settingsTab='notifications';render();return}
+    if(a==='notch-open-item'||a==='notch-open-all'){const item=el.dataset.id;closeNotchPreview();state.page='inbox';state.inboxTab='pending';state.inboxSelection=item||'';render();($('.inbox-item.selected')||$('#main'))?.focus({preventScroll:true});return}
+    if(a==='guide'){showGuide();return}
+    if(a==='guide-nav'){closeModal();setPage(el.dataset.page);return}
+    if(a==='nav'){closeModal();setPage(el.dataset.page);return}
+    if(a==='tab'){state[el.dataset.key]=el.dataset.value;if(el.dataset.key==='inboxTab')state.inboxSelection='';render();return}
+    if(a==='toggle-panel'){state.panelOpen=!state.panelOpen;state.sidebarOpen=false;render();if(window.matchMedia('(max-width: 980px)').matches)(state.panelOpen?$('.panel-close'):$('.workspace-toggle'))?.focus({preventScroll:true});return}
+    if(a==='toggle-sidebar'){state.sidebarOpen=!state.sidebarOpen;state.panelOpen=false;render();if(window.matchMedia('(max-width: 720px)').matches)(state.sidebarOpen?$('#thread-search'):$('.sidebar-toggle'))?.focus({preventScroll:true});return}
+    if(a==='close-drawers'){const wasSidebar=state.sidebarOpen;state.panelOpen=false;state.sidebarOpen=false;render();(wasSidebar?$('.sidebar-toggle'):$('.workspace-toggle'))?.focus({preventScroll:true});return}
+    if(a==='bot-menu'){state.botMenu=!state.botMenu;render();return}
+    if(a==='choose-bot'){state.sidebarOpen=false;selectBot(el.dataset.id);state.search='';state.botMenu=false;render();if(window.matchMedia('(max-width: 720px)').matches)$('#composer textarea')?.focus({preventScroll:true});return}
+    if(a==='thread'){state.sidebarOpen=false;setThread(el.dataset.id);render();if(window.matchMedia('(max-width: 720px)').matches)$('#composer textarea')?.focus({preventScroll:true});return}
+    if(a==='new-thread'){state.sidebarOpen=false;state.showArchived=false;const id=`new-${state.nextId++}`;(state.threads[state.bot]||=[]).unshift({id,name:'新对话',meta:'刚刚创建 · 预览'});setThread(id);render();$('#composer textarea')?.focus({preventScroll:true});return}
+    if(a==='right'){state.right=el.dataset.value;state.panelOpen=true;state.sidebarOpen=false;if(state.right==='tasks')state.taskSelected='';render();return}
+    if(a==='task-open'){state.taskSelected=el.dataset.id;render();$('.task-detail-back')?.focus({preventScroll:true});return}
+    if(a==='task-open-page'){
+      const target=taskRows().find(t=>t.id===el.dataset.id);
+      closeModal();state.page='tasks';state.taskBot='all';state.taskSelected=target?taskKey(target):'';
+      render();$('.task-detail-back')?.focus({preventScroll:true});return
+    }
+    if(a==='task-back'){
+      const id=state.taskSelected;state.taskSelected='';render();
+      const row=[...document.querySelectorAll('[data-action="task-open"]')].find(r=>r.dataset.id===id);
+      if(row?.closest('details'))row.closest('details').open=true;
+      row?.focus();return
+    }
+    if(a==='task-inbox'){state.page='inbox';state.inboxTab='pending';state.inboxSelection=el.dataset.id;render();$('.inbox-item.selected')?.focus({preventScroll:true});return}
+    if(a==='task-open-chat'){const task=taskRows().find(t=>taskKey(t)===el.dataset.id),thread=task&&(state.threads[task.bot_id]||[]).find(t=>t.id===task.conversation_id);if(!task||!thread||!state.bots[task.bot_id]){toast('关联对话在当前预览不可用');return}state.bot=task.bot_id;state.showArchived=!!thread.archived;state.search='';setThread(thread.id);state.page='chat';state.panelOpen=false;state.sidebarOpen=false;render();return}
+    if(a==='decision'){if(state.checkApproval||state.decision!=='pending')return;state.decision=el.dataset.result;render();toast('已在设计预览中记录选择');return}
+    if(a==='select-inbox'){state.inboxSelection=state.inboxSelection===el.dataset.id?'':el.dataset.id;render();return}
+    if(a==='submit-inbox-answer'){const answer=state.questionChoice||state.questionDraft.trim();if(!answer)return;state.question='answered';state.questionAnswer=answer;state.questionChoice='';state.questionDraft='';render();toast('已在设计预览中记录回答');return}
+    if(a==='skill-form'){showForm('skill');return}
+    if(a==='memory-form'){showForm('memory',el.dataset.mode||'edit');return}
+    if(a==='event-form'){showForm('event');return}
+    if(a==='monitor-form'){showForm('monitor');return}
+    if(a==='goal-form'){showForm('goal');return}
+    if(a==='project-chat'){if(state.selectedProject==='研发项目')showGroup(true);else showModal('新建项目对话','仅自己可见。',`<label class="form-label">对话名称<input class="input" placeholder="例如：资料整理"></label><label class="form-label">选择 Bot<select class="input">${Object.values(state.bots).map(b=>`<option>${escapeHTML(b.name)}</option>`).join('')}</select></label>`,`${button('取消','close-modal')}${button('创建对话','prototype-save','','primary')}`);return}
+    if(a==='project-form'){showProjectForm();return}
+    if(a==='model-form'){showForm('model');return}
+    if(a==='connection-form'){showForm('connection',el.dataset.mode||'');return}
+    if(a==='prototype-save'){closeModal();toast('这是设计示意，未保存或提交任何内容');return}
+    if(a==='artifact'){showArtifact();return}
+    if(a==='team'){showTeam();return}
+    if(a==='thread-menu'){state.threadMenu=!state.threadMenu;render();if(state.threadMenu)$('.thread-actions-pop [role=menuitem]')?.focus({preventScroll:true});return}
+    if(a==='show-rename'){prepareThreadModal();showRenameThread();return}
+    if(a==='show-archive'){prepareThreadModal();showArchiveThread();return}
+    if(a==='open-chat-search'){state.threadMenu=false;state.threadSearchOpen=true;state.chatSearch='';render();$('#chat-search')?.focus({preventScroll:true});return}
+    if(a==='close-chat-search'){state.threadSearchOpen=false;state.chatSearch='';render();$('[data-action="thread-menu"]')?.focus({preventScroll:true});return}
+    if(a==='next-chat-match'){nextChatMatch();return}
+    if(a==='pin-thread'){const thread=currentThread();if(thread){thread.pinned=!thread.pinned;state.threadMenu=false;render();toast(thread.pinned?'已置顶预览对话':'已取消置顶')}return}
+    if(a==='archive-confirm'){const thread=currentThread();if(!thread)return;thread.archived=true;state.showArchived=false;let next=(state.threads[state.bot]||[]).find(t=>!t.archived);if(!next){next={id:`new-${state.nextId++}`,name:'新对话',meta:'刚刚创建 · 预览'};state.threads[state.bot].unshift(next)}setThread(next.id);closeModal();render();toast('已归档预览对话，可在已归档中找回');return}
+    if(a==='restore-thread'){const thread=currentThread();if(thread){thread.archived=false;state.showArchived=false;state.threadMenu=false;render();toast('已恢复预览对话')}return}
+    if(a==='toggle-archived'){state.showArchived=!state.showArchived;state.search='';render();return}
+    if(a==='model-config'){showModelConfig();return}
+    if(a==='profile-form'){showProfileForm();return}
+    if(a==='device-details'){showDevices();return}
+    if(a==='attachments'){showAttachments();return}
+    if(a==='voice'){showVoice();return}
+    if(a==='routine-details'){showRoutineDetails(Number(el.dataset.index));return}
+    if(a==='group-chat'){showGroup();return}
+    if(a==='rename-thread'){const name=$('#thread-name')?.value.trim();if(!name){formProblem('thread-name','请填写对话名称。');return}const thread=(state.threads[state.bot]||[]).find(t=>t.id===state.thread);if(thread)thread.name=name;closeModal();render();toast('已更新预览中的对话名称');return}
+    if(a==='branch-thread'){const sourceName=threadName(),snapshot=snapshotConversation(),id=`new-${state.nextId++}`;(state.threads[state.bot]||=[]).unshift({id,name:sourceName+' · 分支',sourceName,snapshot,meta:'刚刚创建 · 预览'});state.showArchived=false;setThread(id);render();toast('已从最新消息创建预览分支');return}
+    if(a==='inbox-approval'){state.page='inbox';state.inboxTab=state.decision==='pending'?'pending':'done';state.inboxSelection='approval';render();return}
+    if(a==='go-code'||a==='go-research'){
+      const code=a==='go-code', bot=code?'code':'research',id=code?'code-1':'research-1';
+      const thread=state.threads[bot]?.find(t=>t.id===id);
+      if(!thread){toast('关联对话暂不可用');return}
+      state.page='chat';state.bot=bot;state.showArchived=!!thread.archived;state.search='';
+      state.panelOpen=false;state.sidebarOpen=false;setThread(id);render();return
+    }
+    if(a==='open-bot-chat'){selectBot(el.dataset.id);state.search='';state.page='chat';render();return}
+    if(a==='bot-detail'){state.detailBot=el.dataset.id;state.botTab='profile';render();return}
+    if(a==='bot-list'){state.detailBot='';render();return}
+    if(a==='new-bot'){const menuOpener=state.botMenu?$('.bot-select > button'):null;closeBotMenu();menuOpener?.focus({preventScroll:true});showNewBot(false);return}
+    if(a==='edit-bot'){showNewBot(true);return}
+    if(a==='save-bot'){let name=$('#bot-name')?.value.trim(),desc=$('#bot-desc')?.value.trim();if(!name){formProblem('bot-name','请填写 Bot 名称。');return}if(el.dataset.edit==='1'){state.bots[state.detailBot].name=name;state.bots[state.detailBot].desc=desc||'暂未填写职责。';state.bots[state.detailBot].model=$('#bot-model').value}else{const id=`bot-${state.nextId++}`;state.bots[id]={name,mark:name.slice(0,1),kind:'',role:'新 Bot',desc:desc||'暂未填写职责。',model:$('#bot-model').value,status:'可用'};state.threads[id]=[];if(state.scene==='empty'){
+      state.bots={[id]:state.bots[id]};state.threads={[id]:[]};state.scene='first-bot';state.detailBot=id;selectBot(id)
+    }else{state.page='bots';state.detailBot=id;state.botTab='profile'}}closeModal();render();toast('已更新设计预览中的 Bot');return}
+    if(a==='switch'){state.skillEnabled[el.dataset.id]=el.getAttribute('aria-checked')!=='true';render();toast('已切换预览状态');return}
+    if(a==='model'){showModel();return}
+    if(a==='save-model'){const value=$('input[name="model"]:checked')?.value||'DeepSeek';{const id=state.page==='bots'&&state.detailBot?state.detailBot:state.bot;state.bots[id].model=value}closeModal();render();toast('已切换预览中的模型');return}
+    if(a==='resource-auth'){state.grantBot=state.page==='bots'&&state.detailBot?state.detailBot:state.bot;if(el.dataset.host)state.grantHost=el.dataset.host;if(el.dataset.workspace)state.grantWorkspace=el.dataset.workspace;state.page='resources';state.resourceTab='permissions';render();return}
+    if(a==='save-grant'){const key=[state.grantBot,state.grantHost,state.grantWorkspace].join('|');state.grants[key]=[...(state.grantDrafts[key]||state.grants[key]||[])];delete state.grantDrafts[key];render();toast('授权选择已保存在本次设计预览中');return}
+    if(a==='confirm-revoke-grant'){showModal('撤销当前资源的全部权限？','只影响所选 Bot 和资源。',`<p class="small subtle">${escapeHTML(state.bots[state.grantBot]?.name||'Bot')} · ${escapeHTML(state.grantHost)} / ${escapeHTML(state.grantWorkspace)}</p><div class="inbox-hint">撤销后，后续访问将被拒绝，正在进行的操作可能中断。</div>`,`${button('取消','close-modal')}${button('确认撤销','revoke-grant','','danger')}`);$('.modal')?.classList.add('compact');return}
+    if(a==='revoke-grant'){closeModal();const key=[state.grantBot,state.grantHost,state.grantWorkspace].join('|');state.grants[key]=[];delete state.grantDrafts[key];render();toast('已清空预览中的授权');return}
+    if(a==='toggle-routine'){const index=Number(el.dataset.index);let enabled;if(index===0&&state.scene!=='first-bot'){state.routineEnabled=!state.routineEnabled;enabled=state.routineEnabled}else{const routine=state.createdRoutines[state.scene==='first-bot'?index:index-1];if(!routine){toast('计划不存在');return}routine.enabled=!routine.enabled;enabled=routine.enabled}render();toast(enabled?'预览中已启用计划':'预览中已暂停计划');return}
+    if(a==='new-routine'){showRoutine();return}
+    if(a==='save-routine'){saveRoutine();return}
+    if(a==='project-open'){state.selectedProject=el.dataset.id||'研发项目';state.projectTab='overview';render();return}
+    if(a==='project-back'){state.selectedProject='';render();return}
+    if(a==='settings-notifications'){state.page='settings';state.settingsTab='notifications';render();return}
+    if(a==='settings-connections'){state.page='settings';state.settingsTab='connections';render();return}
+    if(a==='sync-setup'){showSync();return}
+    if(a==='sync-confirm'){showModal('确认手动同步','同步范围与变化需在执行前确认。',`<p class="small subtle">将「研发项目」中选定的变化同步到默认云端电脑的对应目录。</p><div class="callout">新增 1 项、修改 1 项；冲突和无法访问的内容会保留并提示。</div>`,`${button('取消','close-modal')}${button('确认同步','preview','data-message="设计预览不会实际同步文件。"','primary')}`);return}
+    if(a==='fill'){const input=$('#composer textarea');if(input){input.value=el.dataset.text;state.drafts[state.bot+'|'+state.thread]=input.value;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus()}return}
+    if(a==='preview'){toast(el.dataset.message||'这是设计预览，不会执行实际操作');return}
+  });
+  document.addEventListener('change',event=>{const el=event.target;if(el.id==='routine-frequency'){
+      const once=el.value==='once',input=$('#routine-time');
+      input.type=once?'datetime-local':'time';input.value=once?'':'09:00';
+      $('#routine-hint').textContent=once?'按本机时区选择。':'按 Bot 实例时区执行。';
+    }if(el.matches('[name="inbox-answer"]')){state.questionChoice=el.value;state.questionDraft='';const input=$('#question-answer');if(input)input.value='';document.querySelectorAll('.answer-option').forEach(label=>label.classList.toggle('selected',!!$('input:checked',label)));const submit=$('[data-action="submit-inbox-answer"]');if(submit)submit.disabled=false}if(el.matches('[data-change]')){state[el.dataset.change]=el.value;if(el.dataset.change==='grantHost')state.grantWorkspace=el.value==='云端电脑 A'?'研发项目':'个人工作区';if(el.dataset.change==='taskBot')state.taskSelected='';render()}if(el.matches('[data-grant]')){const key=[state.grantBot,state.grantHost,state.grantWorkspace].join('|');const set=new Set(state.grantDrafts[key]||state.grants[key]||[]);el.checked?set.add(el.dataset.grant):set.delete(el.dataset.grant);state.grantDrafts[key]=[...set];const status=$('#grant-save-status');if(status)status.textContent='有未保存的选择'}});
+  document.addEventListener('pointerdown',event=>{if(state.notchPreview&&state.notchOpen&&!event.target.closest('.notch-anchor'))dismissNotchPopover();if(state.botMenu&&!event.target.closest('.bot-select'))closeBotMenu();if(state.threadMenu&&!event.target.closest('.thread-menu-wrap'))closeThreadMenu()});
+  document.addEventListener('input',event=>{if(event.target.id==='question-answer'){state.questionDraft=event.target.value;state.questionChoice='';document.querySelectorAll('[name="inbox-answer"]').forEach(input=>input.checked=false);document.querySelectorAll('.answer-option').forEach(label=>label.classList.remove('selected'));const submit=$('[data-action="submit-inbox-answer"]');if(submit)submit.disabled=!state.questionDraft.trim();return}if(event.target.id==='chat-search'){state.chatSearch=event.target.value;updateChatSearch();return}if(event.target.matches('#composer textarea')){$('#composer .send').disabled=!event.target.value.trim();state.drafts[state.bot+'|'+state.thread]=event.target.value;return}if(event.target.id==='thread-search'){state.search=event.target.value;const position=event.target.selectionStart;render();const next=$('#thread-search');next.focus();next.setSelectionRange(position,position)}});
+  document.addEventListener('submit',event=>{if(event.target.id!=='composer')return;event.preventDefault();const input=event.target.elements.message;const value=input.value.trim();if(!value)return;delete state.drafts[state.bot+'|'+state.thread];(state.messages[chatKey()]||=[]).push(value);render();const scroll=$('#chat-scroll');if(scroll)scroll.scrollTop=scroll.scrollHeight});
+  document.addEventListener('keydown',event=>{if(event.isComposing||event.keyCode===229)return;if(state.notchPreview&&event.key==='Escape'){event.preventDefault();if(state.notchOpen){dismissNotchPopover();$('.notch-indicator')?.focus({preventScroll:true})}else closeNotchPreview();return}const dialog=$('#modal-root .modal');const drawer=state.sidebarOpen&&window.matchMedia('(max-width: 720px)').matches?$('#thread-sidebar'):state.panelOpen&&window.matchMedia('(max-width: 980px)').matches?$('#workspace-panel'):null;const trap=(state.notchPreview?$('.notch-demo'):null)||dialog||drawer;if(event.key==='Tab'&&trap){const controls=[...trap.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(element=>element.getClientRects().length>0);if(!controls.length){event.preventDefault();trap.focus();return}const first=controls[0],last=controls[controls.length-1],active=document.activeElement;if(!trap.contains(active)||(event.shiftKey&&active===first)||(!event.shiftKey&&active===last)){event.preventDefault();(event.shiftKey?last:first).focus()}return}if(event.key==='Escape'&&$('#modal-root').innerHTML){closeModal()}else if(event.key==='Escape'&&state.threadMenu){closeThreadMenu();$('[data-action="thread-menu"]')?.focus({preventScroll:true})}else if(event.key==='Escape'&&state.threadSearchOpen){state.threadSearchOpen=false;state.chatSearch='';render();$('[data-action="thread-menu"]')?.focus({preventScroll:true})}else if(event.key==='Escape'&&state.botMenu){closeBotMenu();$('.bot-select > button')?.focus({preventScroll:true})}else if(event.key==='Escape'&&(state.sidebarOpen||(state.panelOpen&&window.matchMedia('(max-width: 980px)').matches))){const wasSidebar=state.sidebarOpen;state.sidebarOpen=false;state.panelOpen=false;render();(wasSidebar?$('.sidebar-toggle'):$('.workspace-toggle'))?.focus({preventScroll:true})}if(event.key==='Enter'&&event.target.id==='chat-search'){event.preventDefault();nextChatMatch()}if(state.threadMenu&&event.target.matches('[role="menuitem"]')&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const items=[...document.querySelectorAll('.thread-actions-pop [role="menuitem"]')];const at=items.indexOf(event.target);const index=event.key==='Home'?0:event.key==='End'?items.length-1:(at+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;items[index]?.focus()}if(event.key==='Enter'&&!event.shiftKey&&event.target.matches('#composer textarea')){event.preventDefault();$('#composer').requestSubmit()}});
+  const compactLayout=window.matchMedia('(max-width: 980px)');
+  const narrowLayout=window.matchMedia('(max-width: 720px)');
+  narrowLayout.addEventListener('change',()=>{
+    if(state.sidebarOpen){state.sidebarOpen=false;render()}
+  });
+  compactLayout.addEventListener('change',event=>{state.panelOpen=!event.matches;state.sidebarOpen=false;const workbench=$('.workbench');if(!workbench)return;workbench.classList.toggle('panel-open',state.panelOpen);workbench.classList.toggle('panel-closed',!state.panelOpen);workbench.classList.remove('sidebar-open');const toggle=$('.workspace-toggle');if(toggle){toggle.setAttribute('aria-expanded',String(state.panelOpen));toggle.setAttribute('aria-label',state.panelOpen?'隐藏工作区':'打开工作区')}const sidebar=$('.sidebar-toggle');if(sidebar){sidebar.setAttribute('aria-expanded','false');sidebar.setAttribute('aria-label','打开会话列表')}});
+  applyScene();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+appId: io.morde.client2
+productName: morde-pc
+executableName: morde-pc
+copyright: Copyright (C) 2026 nanoMuse contributors and Morde contributors
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/morde-*.js
+  - resources/morde.html
+  - resources/morde.css
+  - resources/morde.js
+  - resources/codex.html
+  - resources/codex.css
+  - resources/codex.js
+  - resources/morde-icon.png
+  - resources/morde-pending.html
+  - resources/morde-pending.css
+  - resources/morde-pending.js
+  - package.json
+extraResources:
+  - from: ../../../../web/portal/dist
+    to: portal
+    filter: ["index.html", "assets/**/*", "ocr/**/*", "!assets/openmausbot/**", "!assets/openmausbot/**/*"]
+  - from: ../../../../web/workbench/dist
+    to: workbench
+    filter: ["index.html", "assets/**/*"]
+  - from: bin
+    to: bin
+    filter: ["morde-sync", "morde-sync.exe", "morde-sync.sha256", "morde-syncthing", "morde-syncthing.exe", "morde-syncthing.sha256", "morde-screen-layout", "morde-icon.png"]
+  - from: ../../../mobile/LICENSE
+    to: legal/LICENSE.nanoMuse
+  - from: ../../../mobile/NOTICE
+    to: legal/NOTICE.nanoMuse
+  - from: ../../../mobile/THIRD_PARTY_NOTICES.md
+    to: legal/THIRD_PARTY_NOTICES.nanoMuse.md
+  - from: ../../../../runtime/openmausbot/LICENSE
+    to: legal/LICENSE.OpenMausBot
+  - from: ../../../../runtime/openmausbot/NOTICE
+    to: legal/NOTICE.OpenMausBot
+  - from: ../../../../runtime/morde-sync/LICENSE
+    to: legal/LICENSE.morde-sync
+  - from: resources/LICENSE.syncthing.txt
+    to: legal/LICENSE.syncthing.txt
+  - from: resources/THIRD_PARTY_NOTICES.syncthing.md
+    to: legal/THIRD_PARTY_NOTICES.syncthing.md
+  - from: resources/THIRD_PARTY_NOTICES.morde-sync.md
+    to: legal/THIRD_PARTY_NOTICES.morde-sync.md
+  - from: resources/THIRD_PARTY_NOTICES.t3code.md
+    to: legal/THIRD_PARTY_NOTICES.t3code.md
+  - from: resources/MORDE_NOTICE.txt
+    to: legal/MORDE_NOTICE.txt
+asar: true
+compression: normal
+npmRebuild: false
+nodeGypRebuild: false
+publish: null
+afterPack: scripts/after-pack.cjs
+linux:
+  target: [AppImage]
+  artifactName: morde-pc-${version}-linux-x64.${ext}
+  syncDesktopName: true
+  icon: resources/morde-icon.png
+  category: Utility
+  synopsis: morde-pc desktop client
+win:
+  target: [nsis]
+  artifactName: morde-pc-${version}-windows-${arch}.${ext}
+  icon: resources/morde-icon.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: morde-pc
+mac:
+  target: [dmg]
+  artifactName: morde-pc-${version}-macos-${arch}.${ext}
+  icon: resources/morde-icon.png
+  category: public.app-category.productivity
+  hardenedRuntime: false
+  identity: null
+  extraFiles:
+    - from: mac/speech-helper/build/Morde Speech.app
+      to: Helpers/Morde Speech.app
+      filter: ["**/*"]
+  extendInfo:
+    NSMicrophoneUsageDescription: Morde uses the microphone while you use voice input or enable microphone waveform display.

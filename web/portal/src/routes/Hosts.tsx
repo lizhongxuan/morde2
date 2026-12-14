@@ -1,0 +1,388 @@
+import { useMemo, useState } from 'react';
+import { Link, useLocation } from 'react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { errorDetails, enterHostInNewTab, portalApi } from '../app/api';
+import type { HostMemberPermission } from '../app/api';
+import { useAuth } from '../app/auth';
+import { formatCpu, formatDate, formatMemory, hostStateLabel } from '../app/format';
+import { useToast } from '../app/toast';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { HostControlPanel } from '../components/HostControlPanel';
+import { HostMemberManager } from '../components/HostMemberManager';
+import { MordeIcon } from '../components/MordeIcon';
+import { ScreenPagination } from '../components/ScreenPagination';
+import { ApiKeys } from './ApiKeys';
+import './Hosts.css';
+import { FloatingError } from '../components/FloatingError';
+import { isTransientNetworkError } from '../api/errors';
+
+type Host = Awaited<ReturnType<typeof portalApi.hosts>>['items'][number];
+const unsettled = new Set(['creating', 'stopping', 'deleting']);
+const sharingPermissionLabels: Record<HostMemberPermission, string> = {
+  'desktop:view': '查看桌面',
+  'desktop:control': '操作桌面',
+  'terminal:control': '终端操作',
+  'mcp:control': 'MCP 操作',
+  'workspace:file:read': '读取云端电脑文件',
+};
+const hostReasonLabel: Record<string, string> = {
+  user_release: '正在释放计算资源',
+  restore_pending: '正在恢复运行环境',
+  restore_unknown: '恢复结果待核实，请联系管理员',
+  restore_failed: '恢复失败，可以重试',
+};
+
+export function Hosts() {
+  const queryClient = useQueryClient();
+  const location = useLocation();
+  const { user } = useAuth();
+  const { notify } = useToast();
+  const requestedView = new URLSearchParams(location.search).get('view');
+  const isApiKeyView = requestedView === 'apikeys';
+  const hosts = useQuery({
+    queryKey: ['hosts'], queryFn: portalApi.hosts,
+    enabled: !isApiKeyView,
+    refetchInterval: (query) => query.state.data?.items.some((host) => unsettled.has(host.state)) ? 3000 : query.state.data?.items.length ? 12000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const preferences = useQuery({ queryKey: ['user-preferences'], queryFn: portalApi.preferences, retry: false, enabled: !isApiKeyView });
+  const ownedHosts = useMemo(() => hosts.data?.items.filter((host) => host.owner_id === user?.id) ?? [], [hosts.data?.items, user?.id]);
+  const defaultHost = ownedHosts.find((host) => host.id === preferences.data?.default_host_id);
+  const [defaultHostFailure, setDefaultHostFailure] = useState<{ hostID: string; message: string; needsCheck: boolean; checking: boolean } | null>(null);
+  const setDefaultHost = useMutation({
+    mutationFn: (hostID: string) => portalApi.ensureDefaultHost({ host_id: hostID }),
+    onSuccess: async () => {
+      setDefaultHostFailure(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['user-preferences'] }),
+        queryClient.invalidateQueries({ queryKey: ['onboarding-status'] }),
+      ]);
+      notify('默认云端电脑已更新。', 'success');
+    },
+    onError: (error, targetID) => {
+      if (targetID) setDefaultHostFailure({
+        hostID: targetID,
+        message: isTransientNetworkError(error)
+          ? `保存默认云端电脑失败；当前选择仍以已确认的设置为准。刷新设置核对后再决定是否重试。${errorDetails(error).message}`
+          : `服务端拒绝更改默认云端电脑；当前设置未更改。${errorDetails(error).message}修正权限或状态后可重试。`,
+        needsCheck: isTransientNetworkError(error),
+        checking: false,
+      });
+    },
+  });
+  const hashHostID = location.hash.startsWith('#host-') ? location.hash.slice('#host-'.length) : '';
+  const displayedHosts = useMemo(() => prioritizeHostForHash(ownedHosts, hashHostID), [ownedHosts, hashHostID]);
+  const atLimit = !!user && ownedHosts.length >= user.quota.hosts;
+  const [deleting, setDeleting] = useState<Host | null>(null);
+  const [lifecycleAction, setLifecycleAction] = useState<{ host: Host; action: 'release' | 'restore' } | null>(null);
+  const [updateFailure, setUpdateFailure] = useState<{
+    host: Host; action: 'renew' | 'delete' | 'release' | 'restore'; message: string; verified: boolean; checking: boolean;
+  } | null>(null);
+  const [entryFailure, setEntryFailure] = useState<{ hostID: string; target: 'desktop' | 'terminal' | 'workspace'; message: string } | null>(null);
+  const update = useMutation({
+    mutationFn: async ({ action, host }: { action: 'renew' | 'delete' | 'release' | 'restore'; host: Host }) => {
+      if (action === 'renew') return portalApi.renewHost(host.id);
+      if (action === 'release') return portalApi.releaseHost(host.id, true);
+      if (action === 'restore') return portalApi.restoreHost(host.id);
+      return portalApi.deleteHost(host.id, true);
+    },
+    onSuccess: (_, variables) => {
+      setUpdateFailure(null);
+      void queryClient.invalidateQueries({ queryKey: ['hosts'] });
+      if (variables.action === 'delete') {
+        notify('已提交删除请求；Agent Workspace 文件会保留。', 'success'); setDeleting(null);
+      }
+      else if (variables.action === 'release') { notify('已提交释放请求，文件和工作目录会保留。', 'success'); setLifecycleAction(null); }
+      else if (variables.action === 'restore') { notify('已提交恢复请求。', 'success'); setLifecycleAction(null); }
+      else notify('主机已续期。', 'success');
+    },
+    onError: (error, variables) => setUpdateFailure({
+      host: variables.host,
+      action: variables.action,
+      message: isTransientNetworkError(error)
+        ? `${hostActionLabel(variables.action)}「${variables.host.name || variables.host.id}」失败，服务端是否已执行暂不确定。请先刷新主机状态，再决定是否重试。${errorDetails(error).message}`
+        : `服务端拒绝${hostActionLabel(variables.action)}「${variables.host.name || variables.host.id}」；此次操作未执行。${errorDetails(error).message}修正权限或状态后可重试。`,
+      verified: !isTransientNetworkError(error),
+      checking: false,
+    }),
+  });
+  const verifyDefaultHost = async () => {
+    if (!defaultHostFailure || defaultHostFailure.checking) return;
+    setDefaultHostFailure((current) => current ? { ...current, checking: true } : current);
+    const result = await preferences.refetch();
+    if (!result.isSuccess) {
+      setDefaultHostFailure((current) => current ? { ...current, checking: false, message: `无法核对默认电脑设置；请先恢复设置读取，再决定是否重试。${errorDetails(result.error).message}` } : current);
+      return;
+    }
+    if (result.data.default_host_id === defaultHostFailure.hostID) {
+      setDefaultHostFailure(null);
+      notify('已确认默认云端电脑设置成功。', 'success');
+      return;
+    }
+    setDefaultHostFailure({ hostID: defaultHostFailure.hostID, message: `设置列表已刷新，仍以“${result.data.default_host_id ? ownedHosts.find((host) => host.id === result.data.default_host_id)?.name || '当前默认电脑' : '未设置默认电脑'}”为默认电脑；此次更改未确认成功，可以再次选择。`, needsCheck: false, checking: false });
+  };
+  const verifyHostUpdate = async () => {
+    if (!updateFailure || updateFailure.checking) return;
+    setUpdateFailure((current) => current ? { ...current, checking: true } : current);
+    const result = await hosts.refetch();
+    if (!result.isSuccess) {
+      setUpdateFailure((current) => current ? { ...current, checking: false, message: `无法核对主机状态；请先恢复主机列表读取，再决定是否重试。${errorDetails(result.error).message}` } : current);
+      return;
+    }
+    const current = result.data.items.find((host) => host.id === updateFailure.host.id);
+    const accepted = updateFailure.action === 'delete' ? !current || current.state === 'deleting'
+      : updateFailure.action === 'release' ? current?.state === 'stopping' || current?.state === 'stopped'
+        : updateFailure.action === 'restore' ? current?.state === 'creating' || current?.state === 'running'
+          : Boolean(current && current.expires_at !== updateFailure.host.expires_at);
+    if (accepted) {
+      setUpdateFailure(null);
+      setDeleting(null);
+      setLifecycleAction(null);
+      notify(`${hostActionLabel(updateFailure.action)}已在主机列表中确认。`, 'success');
+      return;
+    }
+    setUpdateFailure({
+      ...updateFailure,
+      message: `主机列表已刷新，未发现“${updateFailure.host.name || updateFailure.host.id}”${hostActionLabel(updateFailure.action)}已生效；你可以再次提交。`,
+      verified: true,
+      checking: false,
+    });
+  };
+  const enter = async (host: Host) => {
+    setEntryFailure(null);
+    try { await enterHostInNewTab(host.id); }
+    catch (error) { setEntryFailure({ hostID: host.id, target: 'desktop', message: `无法打开“${host.name || host.id}”的新窗口；云端电脑状态未更改。${errorDetails(error).message}` }); }
+  };
+
+  const sharedHosts = useQuery({ queryKey: ['shared-hosts'], queryFn: portalApi.sharedHosts, enabled: !isApiKeyView });
+  const displayedSharedHosts = useMemo(() => prioritizeHostForHash(sharedHosts.data?.items ?? [], hashHostID), [sharedHosts.data?.items, hashHostID]);
+  const listMode = requestedView === 'owned' ? 'owned' : requestedView === 'shared' ? 'shared'
+    : hashHostID && sharedHosts.data?.items.some((host) => host.id === hashHostID) ? 'shared'
+      : hashHostID && ownedHosts.some((host) => host.id === hashHostID) ? 'owned'
+        : hosts.isSuccess && !ownedHosts.length && sharedHosts.data?.items.length ? 'shared' : 'owned';
+  const enterShared = async (host: Awaited<ReturnType<typeof portalApi.sharedHosts>>['items'][number], entryTarget: 'desktop' | 'terminal' | 'workspace') => {
+    setEntryFailure(null);
+    try { enterHostInNewTab(host.id, entryTarget); }
+    catch (error) { setEntryFailure({ hostID: host.id, target: entryTarget, message: `无法打开“${host.name || host.id}”的${entryTarget === 'desktop' ? '桌面' : entryTarget === 'terminal' ? '终端' : '电脑文件'}窗口；云端电脑状态未更改。${errorDetails(error).message}` }); }
+  };
+
+  return <section className="hosts-page">
+    <header className="hosts-page-heading">
+      {isApiKeyView ? <div><h2 id="api-keys-title">API Key</h2><p>连接 AI 对话工具并管理密钥。</p></div>
+        : listMode === 'owned' ? <><div><h2 id="my-hosts-title">我的电脑</h2><p>管理你的云端电脑、文件和运行状态。</p></div><div className="inline-actions">{atLimit ? <><button type="button" className="button button-primary" disabled title="已达到账号云端电脑额度">＋ 创建电脑</button><span className="muted" role="status">已达到 {user?.quota.hosts} 台上限</span></> : <Link className="button button-primary" to="/hosts/new">＋ 创建电脑</Link>}</div></>
+        : <div><h2 id="shared-hosts-title">共享给我的电脑</h2><p>查看其他人共享给你的云端电脑。</p></div>}
+    </header>
+    <nav className="inline-actions hosts-list-toggle" aria-label="云端电脑视图">
+      <Link className={`button ${!isApiKeyView && listMode === 'owned' ? 'button-primary' : 'button-secondary'}`} aria-current={!isApiKeyView && listMode === 'owned' ? 'page' : undefined} to="/hosts?view=owned">我的电脑</Link>
+      <Link className={`button ${!isApiKeyView && listMode === 'shared' ? 'button-primary' : 'button-secondary'}`} aria-current={!isApiKeyView && listMode === 'shared' ? 'page' : undefined} to="/hosts?view=shared">共享给我的</Link>
+      <Link className={`button ${isApiKeyView ? 'button-primary' : 'button-secondary'}`} aria-current={isApiKeyView ? 'page' : undefined} to="/hosts?view=apikeys">API Key</Link>
+    </nav>
+    {isApiKeyView ? <div className="hosts-api-keys"><ApiKeys /></div>
+      : listMode === 'owned' ? <section className="design-panel hosts-panel" aria-labelledby="my-hosts-title">
+    <h3 className="hosts-list-title">电脑列表</h3>
+    {hosts.isSuccess && <div className="host-default-settings" aria-label="默认云端电脑设置">
+      <label htmlFor="default-cloud-host">默认云端电脑
+        <select id="default-cloud-host" value={preferences.data?.default_host_id ?? ''}
+          disabled={preferences.isPending || preferences.isError || setDefaultHost.isPending || Boolean(defaultHostFailure?.needsCheck) || !ownedHosts.length}
+          onChange={(event) => { if (event.target.value) { setDefaultHostFailure(null); setDefaultHost.mutate(event.target.value); } }}>
+          <option value="" disabled>{preferences.isPending ? '正在读取设置…' : ownedHosts.length ? '选择一台电脑' : '创建电脑后可设置'}</option>
+          {preferences.data?.default_host_id && !ownedHosts.some((host) => host.id === preferences.data?.default_host_id)
+            && <option value={preferences.data.default_host_id}>当前默认电脑不可用</option>}
+          {ownedHosts.map((host) => <option key={host.id} value={host.id}>{host.name || host.id}</option>)}
+        </select>
+      </label>
+      <div className="host-default-workspace">
+        <span>电脑数据目录</span>
+        <strong>{defaultHost ? '~/workspace/（随电脑持久保存）' : '选择电脑后显示'}</strong>
+        {defaultHost && <Link to="/hosts?sync=1">文件同步</Link>}
+      </div>
+      {preferences.isError && !defaultHostFailure && <FloatingError inline className="error-inline" role="alert">默认云端电脑设置读取失败{preferences.data ? '，当前仍使用最近一次确认的设置' : '，尚未确认当前默认电脑'}。{errorDetails(preferences.error).message}
+        <button type="button" className="button button-small button-secondary" onClick={() => void preferences.refetch()}>重试读取</button>
+      </FloatingError>}
+      {defaultHostFailure && <FloatingError inline className="error-inline" role="alert">{defaultHostFailure.message}<button type="button" className="button button-small button-secondary" disabled={defaultHostFailure.checking} onClick={() => void verifyDefaultHost()}>{defaultHostFailure.checking ? '正在核对…' : '刷新设置并核对'}</button></FloatingError>}
+    </div>}
+    {hosts.isPending && !hosts.data ? <div className="loading-card" aria-live="polite">正在加载主机…</div>
+      : hosts.isError && !hosts.data ? <FloatingError inline className="error-card" role="alert">无法读取主机：{errorDetails(hosts.error).message}<button type="button" className="button button-secondary" onClick={() => void hosts.refetch()}>重试</button></FloatingError>
+        : <>
+          {hosts.isError && <FloatingError inline className="error-card" role="alert">主机列表刷新失败，当前仍显示最近一次确认的数据。{errorDetails(hosts.error).message}<button type="button" className="button button-secondary" onClick={() => void hosts.refetch()}>重试</button></FloatingError>}
+          {!ownedHosts.length ? <div className="empty-card hosts-empty"><span className="hosts-empty-icon" aria-hidden="true"><MordeIcon name="monitor" /></span><h3>还没有主机</h3><p>创建一台主机开始使用浏览器、终端和文件工具。</p></div> : <ScreenPagination
+      items={displayedHosts}
+      getKey={(host) => host.id}
+      estimatedItemHeight={72}
+      height={560}
+      gap={10}
+      className="hosts-pagination"
+      ariaLabel="我的电脑"
+      renderItem={(host) => {
+        const ownsHost = host.owner_id === user?.id;
+        const filesReady = hasReadyComputerFiles(host);
+        const filesRestorable = hasRestorableComputerFiles(host);
+        const blockedFiles = host.workspaces.find((binding) => binding.state !== 'detached' && (
+          binding.state !== 'active' || binding.workspace.state !== 'ready' || binding.sync_state !== 'healthy'
+          || binding.sync_conflicts.length > 0 || binding.applied_revision !== binding.desired_revision
+          || binding.applied_revision !== binding.workspace.revision
+        ));
+        return <HostCard key={host.id} host={host} isDefaultHost={host.id === preferences.data?.default_host_id} busy={(update.isPending && update.variables?.host.id === host.id) || (updateFailure?.host.id === host.id && !updateFailure.verified)}
+          entryError={entryFailure?.hostID === host.id ? entryFailure.message : undefined}
+          canEnter={ownsHost && filesReady}
+          enterReason={!ownsHost ? '仅电脑所有者可以进入工作环境。' : blockedFiles
+            ? '电脑文件正在准备、同步或存在冲突；打开和移交操作暂不可用。'
+            : !filesReady ? '电脑文件尚未准备好，暂不能打开。' : undefined}
+          filesRestorable={filesRestorable}
+          onEnter={() => void enter(host)} onRenew={() => update.mutate({ action: 'renew', host })} onRelease={() => setLifecycleAction({ host, action: 'release' })} onRestore={() => setLifecycleAction({ action: 'restore', host })} onDelete={() => setDeleting(host)} />;
+      }}
+    />}
+        </>}
+    </section> : <section className="shared-hosts-section design-panel" aria-labelledby="shared-hosts-title">
+      <h3 className="hosts-list-title">电脑列表</h3>
+      {sharedHosts.isPending && !sharedHosts.data ? <div className="loading-card" role="status">正在加载共享电脑…</div>
+        : sharedHosts.isError && !sharedHosts.data ? <FloatingError inline className="error-card" role="alert">无法读取共享电脑：{errorDetails(sharedHosts.error).message}<button type="button" className="button button-secondary" onClick={() => void sharedHosts.refetch()}>重试</button></FloatingError>
+          : <>
+            {sharedHosts.isError && <FloatingError inline className="error-card" role="alert">共享电脑列表刷新失败，当前仍显示最近一次确认的数据。{errorDetails(sharedHosts.error).message}<button type="button" className="button button-secondary" onClick={() => void sharedHosts.refetch()}>重试</button></FloatingError>}
+            {!sharedHosts.data?.items.length ? <div className="empty-card hosts-empty"><span className="hosts-empty-icon" aria-hidden="true"><MordeIcon name="monitor" /></span><h3>还没有共享电脑</h3><p>还没有人与你共享云端电脑。</p></div>
+            : <ScreenPagination
+              items={displayedSharedHosts}
+              getKey={(host) => host.id}
+              estimatedItemHeight={180}
+              height={560}
+              gap={10}
+              className="hosts-pagination"
+              ariaLabel="共享给我的电脑"
+              renderItem={(host) => {
+              const canViewDesktop = host.permissions.includes('desktop:view') || host.permissions.includes('desktop:control');
+              const canControlTerminal = host.permissions.includes('terminal:control');
+              const canReadWorkspace = host.permissions.includes('workspace:file:read');
+              return <article className="host-card host-card-compact" id={`host-${host.id}`} key={host.id}>
+              <div className="host-card-heading"><div><h3>{host.name || '未命名主机'}</h3><p className="muted mono">{host.id}</p></div><span className={`status status-${host.state}`}><span aria-hidden="true" className="status-dot" />{hostStateLabel[host.state] || host.state}</span></div>
+              <p className="muted host-permissions">权限：{host.permissions.map((permission) => sharingPermissionLabels[permission]).join('、') || '无'}</p>
+              <div className="host-actions">
+                {canViewDesktop && <button type="button" className="button button-primary" disabled={host.state !== 'running'} onClick={() => void enterShared(host, 'desktop')}>{host.state === 'running' ? '查看桌面' : '主机运行后可查看'}</button>}
+                {canControlTerminal && <button type="button" className="button button-secondary" disabled={host.state !== 'running'} onClick={() => void enterShared(host, 'terminal')}>{host.state === 'running' ? '打开终端' : '主机运行后可打开终端'}</button>}
+                {canReadWorkspace && <button type="button" className="button button-secondary" disabled={host.state !== 'running'} onClick={() => void enterShared(host, 'workspace')}>{host.state === 'running' ? '查看电脑文件' : '电脑运行后可查看文件'}</button>}
+                {host.permissions.includes('mcp:control') && <Link className="button button-secondary" to="/hosts?view=apikeys">配置 MCP API Key</Link>}
+              </div>
+              {entryFailure?.hostID === host.id && <FloatingError inline className="error-inline" role="alert">{entryFailure.message}<button type="button" className="button button-small button-secondary" onClick={() => void enterShared(host, entryFailure.target)}>重试打开</button></FloatingError>}
+              {canViewDesktop && host.state === 'running' && <HostControlDisclosure
+                host={host}
+                canControl={host.permissions.includes('desktop:control')}
+                canReleaseAnyLease={false}
+              />}
+            </article>;
+              }}
+            />}
+          </>}
+    </section>}
+    {updateFailure && !(deleting?.id === updateFailure.host.id || lifecycleAction?.host.id === updateFailure.host.id) && <FloatingError inline className="error-card" role="alert">{updateFailure.message}<button type="button" className="button button-secondary" disabled={updateFailure.checking} onClick={() => void verifyHostUpdate()}>{updateFailure.checking ? '正在核对…' : '刷新主机状态并核对'}</button></FloatingError>}
+    {deleting && <ConfirmDialog title={`永久删除云端电脑 ${deleting.name || deleting.id}`} description="继续后会永久删除这台云端电脑并释放计算资源。你的 Agent Workspace 文件会保留，可在新云端电脑中继续访问。" confirmLabel="永久删除云端电脑" danger busy={update.isPending} confirmDisabled={updateFailure?.host.id === deleting.id && !updateFailure.verified} onClose={() => setDeleting(null)} onConfirm={() => { setUpdateFailure(null); update.mutate({ action: 'delete', host: deleting }); }}>
+      {updateFailure?.host.id === deleting.id && <FloatingError inline className="error-inline" role="alert">{updateFailure.message}<button type="button" className="button button-small button-secondary" disabled={updateFailure.checking} onClick={() => void verifyHostUpdate()}>{updateFailure.checking ? '正在核对…' : '刷新主机状态并核对'}</button></FloatingError>}
+    </ConfirmDialog>}
+    {lifecycleAction && <ConfirmDialog
+      title={lifecycleAction.action === 'release' ? `释放主机 ${lifecycleAction.host.name || lifecycleAction.host.id} 的运行资源` : `恢复主机 ${lifecycleAction.host.name || lifecycleAction.host.id}`}
+      description={lifecycleAction.action === 'release'
+        ? '这会停止云端运行环境并释放计算资源。主机身份、工作目录和文件会保留。终端窗口断开后，里面的命令仍可能继续运行；确认释放后，运行中的终端命令、AI / 桌面应用与网站服务都会中止。请先确认没有需要保留的工作。'
+        : '这会重新创建云端运行环境并保留原有文件。主机恢复后，需要重新打开浏览器或应用。'}
+      confirmLabel={lifecycleAction.action === 'release' ? '释放运行资源' : '恢复主机'}
+      busy={update.isPending}
+      confirmDisabled={updateFailure?.host.id === lifecycleAction.host.id && !updateFailure.verified}
+      onClose={() => setLifecycleAction(null)}
+      onConfirm={() => { setUpdateFailure(null); update.mutate({ action: lifecycleAction.action, host: lifecycleAction.host }); }}
+    >{updateFailure?.host.id === lifecycleAction.host.id && <FloatingError inline className="error-inline" role="alert">{updateFailure.message}<button type="button" className="button button-small button-secondary" disabled={updateFailure.checking} onClick={() => void verifyHostUpdate()}>{updateFailure.checking ? '正在核对…' : '刷新主机状态并核对'}</button></FloatingError>}</ConfirmDialog>}
+  </section>;
+}
+
+function prioritizeHostForHash<T extends { id: string }>(items: readonly T[], hostID: string): readonly T[] {
+  if (!/^h[a-z0-9]{7}$/.test(hostID)) return items;
+  const index = items.findIndex((host) => host.id === hostID);
+  if (index <= 0) return items;
+  const [target] = items.slice(index, index + 1);
+  return target ? [target, ...items.slice(0, index), ...items.slice(index + 1)] : items;
+}
+
+function hostActionLabel(action: 'renew' | 'delete' | 'release' | 'restore'): string {
+  return action === 'renew' ? '续期主机' : action === 'delete' ? '删除主机' : action === 'release' ? '释放运行资源' : '恢复主机';
+}
+
+function HostCard({ host, isDefaultHost, busy, canEnter, enterReason, entryError, filesRestorable, onEnter, onRenew, onRelease, onRestore, onDelete }: {
+  host: Host; isDefaultHost: boolean; busy: boolean; canEnter: boolean; enterReason?: string; entryError?: string; filesRestorable: boolean;
+  onEnter: () => void; onRenew: () => void; onRelease: () => void; onRestore: () => void; onDelete: () => void;
+}) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const name = host.name || host.id;
+  const enterHelpID = `host-enter-help-${host.id}`;
+  const runtimeState = host.workspace_runtime_online === true ? '在线' : host.workspace_runtime_online === false ? '离线' : '未知';
+  const fileBindings = host.workspaces.filter((binding) => binding.state !== 'detached');
+  const fileBinding = fileBindings[0];
+  const fileState = !fileBinding ? '专属目录尚未确认' : fileBindings.length !== 1 ? '电脑文件状态待核对'
+    : fileBinding.sync_state === 'conflict' || fileBinding.sync_conflicts.length
+    ? '文件同步冲突（打开、恢复和移交已锁定）'
+    : fileBinding.state === 'active' && fileBinding.workspace.state === 'ready' && fileBinding.sync_state === 'healthy'
+      && fileBinding.applied_revision === fileBinding.desired_revision && fileBinding.applied_revision === fileBinding.workspace.revision ? `已就绪 · v${fileBinding.applied_revision}`
+      : fileBinding.state === 'preparing' ? `正在准备文件 v${fileBinding.desired_revision}`
+        : fileBinding.state === 'failed' ? '电脑文件准备失败'
+          : fileBinding.workspace.state !== 'ready' ? '电脑专属目录暂不可用' : '电脑文件状态：' + fileBinding.state;
+  return <article className="host-card host-card-compact" id={`host-${host.id}`}>
+    <div className="host-card-heading"><h2>{host.name || '未命名主机'}</h2><span className={`status status-${host.state}`}><span aria-hidden="true" className="status-dot" />{hostStateLabel[host.state] || host.state}</span></div>
+    <div className="host-actions host-primary-actions">
+      <button type="button" className="button button-primary" onClick={onEnter} disabled={!canEnter || host.state !== 'running' || busy || host.control_state === 'taking_over' || host.control_state === 'returning'} aria-label={`${host.control_state === 'user' ? '操作' : host.control_state === 'taking_over' || host.control_state === 'returning' ? '控制切换中' : '查看'}云端电脑 ${name}`}>{host.control_state === 'user' ? '操作电脑' : host.control_state === 'taking_over' || host.control_state === 'returning' ? '控制切换中' : '查看电脑'}</button>
+      <details className="host-more-actions">
+        <summary aria-label={`更多操作 ${name}`}>更多操作</summary>
+        <div>
+          {isDefaultHost ? <Link className="button button-secondary" to="/hosts?sync=1">项目目录与同步</Link>
+            : <span className="muted">本机文件同步固定使用默认电脑</span>}
+          {!canEnter && <p className="host-action-reason" id={enterHelpID} role="status">{enterReason}</p>}
+          <button type="button" className="button button-secondary" aria-controls={`host-details-${host.id}`} aria-expanded={detailsOpen} onClick={(event) => {
+            setDetailsOpen((value) => !value);
+            const actions = event.currentTarget.closest<HTMLDetailsElement>('.host-more-actions');
+            if (actions) { actions.open = false; actions.querySelector('summary')?.focus(); }
+          }}>{detailsOpen ? '收起详情与管理' : '详情与管理'}</button>
+          <button type="button" className="button button-secondary" onClick={onRenew} disabled={host.state !== 'running' || busy} aria-label={`续期主机 ${name}`}>续期</button>
+          {host.state === 'running' && <button type="button" className="button button-secondary" onClick={onRelease} disabled={busy} aria-label={`释放运行资源 ${name}`}>释放运行资源</button>}
+          {host.state === 'stopped' && <button type="button" className="button button-primary" onClick={onRestore} disabled={busy || !filesRestorable} aria-label={`恢复云端电脑 ${name}`} title={!filesRestorable ? '电脑专属数据目录尚未准备好' : undefined}>恢复</button>}
+          {host.state === 'stopped' && !filesRestorable && <span className="muted" role="status">电脑专属数据目录尚未准备好，暂不能恢复。</span>}
+          <button type="button" className="button button-danger-quiet" onClick={onDelete} disabled={host.state === 'deleting' || host.state === 'creating' || host.state === 'stopping' || busy} aria-label={`删除云端电脑 ${name}`}>删除</button>
+        </div>
+      </details>
+    </div>
+    {entryError && <FloatingError inline className="error-inline" role="alert">{entryError}<button type="button" className="button button-small button-secondary" onClick={onEnter}>重试打开</button></FloatingError>}
+    <section className="host-secondary-details" id={`host-details-${host.id}`} aria-label="详情与管理" hidden={!detailsOpen}>
+      {detailsOpen && <div className="host-secondary-content">
+    <div className="host-facts">
+      <div><span>规格</span><strong>{formatCpu(host.resources?.cpu_limit_milli)} / {formatMemory(host.resources?.mem_limit_mib)}</strong></div>
+      <div><span>到期时间</span><strong>{formatDate(host.expires_at)}</strong></div>
+      <div><span>电脑专属文件</span><strong>{fileState}</strong>{isDefaultHost && <Link to="/hosts?sync=1">管理本机项目同步</Link>}</div>
+      <div><span>运行状态</span><strong>{hostReasonLabel[host.state_reason] || host.state_reason || (host.state === 'running' ? '运行正常' : host.state === 'stopped' ? '可恢复' : '等待状态更新')}</strong></div>
+      <div><span>电脑文件服务</span><strong>{runtimeState}</strong><small className="table-sub">最近观测：{host.workspace_runtime_last_seen_at ? formatDate(host.workspace_runtime_last_seen_at) : '未知'}</small></div>
+      <div><span>桌面连接</span><strong>由 noVNC 工作台单独检测</strong></div>
+    </div>
+    {canEnter && <HostMemberManager hostId={host.id} />}
+    {canEnter && host.state === 'running' && <HostControlPanel host={host} canControl canReleaseAnyLease />}
+      </div>}
+    </section>
+  </article>;
+}
+
+function HostControlDisclosure({ host, canControl, canReleaseAnyLease }: {
+  host: { id: string; name?: string; control_state?: Host['control_state'] }; canControl: boolean; canReleaseAnyLease: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return <details className="host-secondary-details host-shared-control" open={open}>
+    <summary onClick={(event) => { event.preventDefault(); setOpen((value) => !value); }}>查看控制权状态</summary>
+    {open && <HostControlPanel host={host} canControl={canControl} canReleaseAnyLease={canReleaseAnyLease} />}
+  </details>;
+}
+
+function hasReadyComputerFiles(host: Host) {
+  const bindings = host.workspaces.filter((binding) => binding.state !== 'detached');
+  const binding = bindings[0];
+  return bindings.length === 1 && binding?.state === 'active' && binding.workspace.state === 'ready' &&
+    binding.sync_state === 'healthy' && binding.sync_conflicts.length === 0 && binding.applied_revision === binding.desired_revision &&
+    binding.applied_revision === binding.workspace.revision;
+}
+
+function hasRestorableComputerFiles(host: Host) {
+  const bindings = host.workspaces.filter((binding) => binding.state !== 'detached');
+  const binding = bindings[0];
+  return bindings.length === 1 && !!binding && binding.workspace.state === 'ready'
+    && binding.workspace.revision === binding.desired_revision && binding.sync_state === 'healthy' && binding.sync_conflicts.length === 0
+    && (binding.state === 'preparing' || (binding.state === 'active' && binding.applied_revision === binding.desired_revision));
+}

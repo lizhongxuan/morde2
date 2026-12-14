@@ -1,0 +1,277 @@
+// The routes of the link between a person's computers and their Cloud (server/bot-link/link.ts).
+//
+// On a computer, /api/bot-link is the one switch, for the app on that computer alone: on (with the Cloud's address, the
+// account, and the sign-in the Cloud gave this link), off, and the app's word on whether a Cloud that sleeps is awake.
+// On the Cloud, /api/bot-link/pair is asked once by the app over the person's own sign-in there and answers with a
+// sign-in for that computer's link alone; /api/bot-link/sync is the standing exchange, taken only from that sign-in.
+//
+// Security: pairing needs the owner's session on a place that is one person's own (never a team's or a shared server),
+// and that is asked again on every pairing and exchange: once someone else can sign in, every link that asks this place
+// ends (`single`). A link to an own server or computer asks only an address that keeps its sign-in private (protocol.ts
+// `linkOriginAllowed`).
+// The sign-in it issues is good for the link's own routes and nothing else (`linkSessionRefusal`), so the file that keeps
+// it on the computer (bot-link.json, mode 600) is not the person's sign-in to their Cloud. Each computer has its own; one
+// computer's never reads or answers another's work. Turning the link off on either side ends that session.
+import { createReadStream, createWriteStream, rmSync, statSync } from "node:fs";
+import type { ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { z } from "zod";
+
+import { createDialers, type Dialer, type Dialers } from "../bot-link/dial.ts";
+import type { BotLink } from "../bot-link/link.ts";
+import { BOTS_PATH, FILE_PATH, LEVEL_HEADER, PAIR_PATH, PROTOCOL_LEVEL, SEEN_MS, STATE_PATH, SYNC_PATH, cloudOriginAllowed, fileWay, levelOf, linkOriginAllowed, peerKey, placeSchema, syncRequest } from "../bot-link/protocol.ts";
+import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
+import { answerAsleep } from "../cloud-power.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { PASS, type RouteHandler } from "./table.ts";
+
+const name = z.string().trim().min(1).max(120);
+const origin = z.string().max(300).regex(/^https?:\/\/[^/\s]+$/u);
+const token = z.string().min(16).max(512);
+const switchBody = z.union([
+  z.object({ on: z.literal(true), origin, token, name, cloud: placeSchema, account: z.string().max(200).optional() }).strict(),
+  /** A link to an own server or computer, beside the others. `name`: what this place is called there. `peer`: that place,
+   * as its pairing answered. `environmentId`: the identity the app proved it by, which `peer.id` must be. `via`: `origin`
+   * is this computer's end of an SSH tunnel. */
+  z.object({ on: z.literal(true), kind: z.enum(["server", "computer"]), origin, token, name, peer: placeSchema, environmentId: z.string().min(1).max(200), via: z.literal("tunnel").optional() }).strict(),
+  /** `peer`: one link's key (`links[].key`, with or without the `s` a place's key starts with, or `cloud`); without it,
+   * every link this place asks. */
+  z.object({ on: z.literal(false), peer: z.string().regex(/^(?:cloud|s?[0-9a-f]{8})$/u).optional() }).strict(),
+  /** `heardAt`: when the app heard the word (this computer's clock): an "asleep" older than the Cloud's own answers parks
+   * nothing, and an "awake" older than the link's last park starts nothing. */
+  z.object({ cloud: z.enum(["asleep", "awake"]), origin, heardAt: z.number().int().nonnegative().optional() }).strict(),
+]);
+/** `kind`: what the place that asks is, when it is not a computer. */
+const pairBody = z.object({ computer: placeSchema, name, kind: z.enum(["computer", "server"]).optional() }).strict();
+const NOT_OWN = "This place is no longer one person's own, so its links to that person's other places ended.";
+
+/** What marks a session as one computer's link, in the session's `userId`. */
+const LINK_USER = "bot-link:";
+export const linkSessionUser = (computerId: string): string => `${LINK_USER}${computerId}`.slice(0, 200);
+/** The paths a link's own sign-in may ask. */
+const LINK_ROUTES: ReadonlyArray<{ method: string; path: string }> = [{ method: "POST", path: SYNC_PATH }, { method: "GET", path: FILE_PATH }, { method: "PUT", path: FILE_PATH }];
+/** Security invariant: a link's sign-in reaches the link's own routes and nothing else, whatever scopes it carries. */
+export function linkSessionRefusal(session: { userId?: string }, method: string, path: string): string | null {
+  if (!session.userId?.startsWith(LINK_USER)) return null;
+  return LINK_ROUTES.some((route) => route.method === method && route.path === path) ? null : "This sign-in is only for the link between a computer and its Cloud.";
+}
+/** The standing exchange stays open by design: it is never a request a backup, a restore or an update waits out. */
+export const isBotLinkHeldPath = (path: string): boolean => path === SYNC_PATH;
+
+export interface BotLinkRouteDeps {
+  link: BotLink;
+  /** The first link's dialer. */
+  dialer: Dialer;
+  /** Every dialer, the first link's among them. Absent: made here. */
+  dialers?: Dialers;
+  /** Security: this place is still one person's own (nobody else signs in, by a member's or a guest's sign-in). Asked on
+   * every pairing and every exchange; once it no longer holds, every link that asks this place ends. Absent: it holds. */
+  single?(): boolean;
+  /** This server's own identity. */
+  environmentId: string;
+  /** The app on this computer: the only caller of the switch. */
+  local(auth: RequestAuth): boolean;
+  /** This place is one person's own Cloud or server, and `auth` is that person's session. */
+  owner(auth: RequestAuth): boolean;
+  /** A sign-in for one computer's link alone, as the same person. */
+  issue(auth: RequestAuth, label: string, computerId: string): { token: string; sessionId: string };
+  revoke(sessionId: string): void;
+  power(): { sleeping(): boolean; sleepSignal(): AbortSignal } | null | undefined;
+  /** The link was turned on here. */
+  turnedOn?(): void;
+  seenMs?: number;
+  /** What this place says its version reads; a test stands in for an older Cloud with it. */
+  level?: number;
+}
+
+export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
+  const { link, dialer } = deps;
+  const asks = deps.dialers ?? createDialers(link, dialer);
+  /** Security: checked before anything of a link is read or run. False: every place that asks this one is unlinked and
+   * its session revoked. */
+  const stillOwn = () => {
+    if (deps.single?.() !== false) return true;
+    link.unpair();
+    return false;
+  };
+  const session = randomUUID();
+  const held = new Map<string, () => void>();
+  const gone = new Map<string, NodeJS.Timeout>();
+  const seen = (peer: string) => {
+    link.setOnline(peer, true);
+    clearTimeout(gone.get(peer));
+    const timer = setTimeout(() => { gone.delete(peer); link.setOnline(peer, false); }, deps.seenMs ?? SEEN_MS);
+    timer.unref?.();
+    gone.set(peer, timer);
+  };
+  /** Until the link has something to send, the wait ends, the computer hangs up or asks again, or the Cloud goes to sleep. */
+  const hold = (res: ServerResponse, peer: string, ack: number, wait: number, sleep: AbortSignal | undefined) => new Promise<void>((resolve) => {
+    held.get(peer)?.();
+    const done = () => { clearTimeout(timer); stop(); res.off("close", done); sleep?.removeEventListener("abort", done); if (held.get(peer) === done) held.delete(peer); resolve(); };
+    const timer = setTimeout(done, wait);
+    const stop = link.onOutgoing((changed) => { if (changed === peer && (!link.has(peer) || link.hasOutgoing(peer, ack))) done(); });
+    res.on("close", done);
+    sleep?.addEventListener("abort", done, { once: true });
+    held.set(peer, done);
+  });
+  const state = () => {
+    asks.tidy();
+    const status = link.status();
+    if (!status.on) return status;
+    return { ...status, ...(status.role === "dialer" ? dialer.state() : {}),
+      links: status.links.map((one) => { const asking = one.role === "dialer" ? asks.of(one.key)?.state() : undefined; return asking ? { ...one, asleep: asking.asleep, needsPairing: asking.needsPairing } : one; }) };
+  };
+  /** Links this place asks are turned off: these, or (`all`) every one. Each end is written down before its place is
+   * asked, so a server stopped mid-way tells it later (when the app next says it is awake); a Cloud the app says sleeps is
+   * not woken to be told. */
+  const endHere = async (peers: readonly string[], all = false) => {
+    const ended: string[] = [];
+    for (const peer of peers) {
+      const target = link.targetOf(peer), asking = asks.of(peer), sleeping = asking?.state().asleep === true;
+      await asking?.stop();
+      if (target && !sleeping) ended.push(target.origin);
+    }
+    if (all) link.turnOff(false); else for (const peer of peers) link.turnOff(false, peer);
+    asks.tidy();
+    for (const origin of new Set(ended)) await dialer.tellEnded(origin);
+  };
+  const dialed = () => link.dials().map((one) => one.peer);
+
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
+    if (path !== STATE_PATH && path !== PAIR_PATH && path !== SYNC_PATH && path !== FILE_PATH && path !== BOTS_PATH) return PASS;
+    res.setHeader("cache-control", "no-store");
+
+    if (path === BOTS_PATH) {
+      req.resume();
+      if (!deps.local(auth)) return json(res, 403, { error: "Only the app on this computer lists its other places' bots." });
+      if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      // Names and looks only, as each place told this one: no message, address or sign-in.
+      return json(res, 200, { bots: link.linked().map(({ id, peer, place, kind, online, bot }) => ({ id, home: { id: place.id, key: peer, kind, name: place.name, online }, botId: bot.id, name: bot.name,
+        ...(bot.title ? { title: bot.title } : {}), ...(bot.color ? { color: bot.color } : {}), ...(bot.mascotBody ? { mascotBody: bot.mascotBody } : {}),
+        ...(bot.mascotFaceColor ? { mascotFaceColor: bot.mascotFaceColor } : {}), ...(bot.mascotBodyColor ? { mascotBodyColor: bot.mascotBodyColor } : {}), ...(bot.mascotMaterial ? { mascotMaterial: bot.mascotMaterial } : {}),
+        ...(bot.chief ? { chiefOfStaff: true } : {}), ...(bot.threadId ? { threadId: bot.threadId } : {}) })) });
+    }
+
+    if (path === STATE_PATH) {
+      if (!deps.local(auth)) { req.resume(); return json(res, 403, { error: "Only the app on this computer can turn the link to the Cloud on or off." }); }
+      if (method === "GET") return json(res, 200, state());
+      if (method !== "PUT") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+      const body = switchBody.safeParse(await readBody(req, 16 * 1024));
+      if (!body.success) return json(res, 400, { error: "send { on: true, origin, token, name, cloud: { id, name } }, { on: true, kind, origin, token, name, peer: { id, name }, environmentId }, { on: false, peer? } or { cloud: \"asleep\" | \"awake\", origin }" });
+      if (!("on" in body.data)) {
+        // The word is one Cloud's: a link to another place is not told it.
+        // A word that does not say when the app heard it is too old to act on: nothing is sent or parked for it.
+        const { cloud: word, origin: where, heardAt } = body.data;
+        if (word === "awake" && heardAt !== undefined) await dialer.tellEnded(where);
+        for (const { peer, cloud } of link.dials()) {
+          if (!cloud || link.targetOf(peer)?.origin !== where) continue;
+          if (word === "asleep") asks.of(peer)?.sleep(heardAt); else if (heardAt !== undefined) asks.of(peer)?.start({ heardAt });
+        }
+        return json(res, 200, state());
+      }
+      if (!body.data.on) {
+        const named = body.data.peer;
+        if (named === undefined) { await endHere(dialed(), true); return json(res, 200, link.status()); }
+        const peer = named === "cloud" ? link.dials().find((one) => one.cloud)?.peer : named.replace(/^s/u, "");
+        if (peer && link.roleOf(peer) === "dialer") await endHere([peer]);
+        return json(res, 200, state());
+      }
+      const place = "cloud" in body.data ? body.data.cloud : body.data.peer, key = peerKey(place.id);
+      if (link.roleOf(key) === "acceptor") return json(res, 409, { error: "That place is linked to this one already, from its own side." });
+      if ("cloud" in body.data) {
+        if (!cloudOriginAllowed(body.data.origin)) return json(res, 400, { error: "The Cloud's address must be https." });
+        const before = link.cloudPeer();
+        if (before && link.dial()?.origin !== body.data.origin) await endHere([before]);
+      } else {
+        if (body.data.environmentId !== place.id) return json(res, 400, { error: "That place is not the one this link was made for." });
+        if (!linkOriginAllowed(body.data.origin)) return json(res, 400, { error: "That place's address must be https, this computer's own, or one inside your Tailscale network." });
+      }
+      const refused = link.turnOn({ self: { id: deps.environmentId, name: body.data.name }, origin: body.data.origin, token: body.data.token, peer: place,
+        ...("cloud" in body.data ? (body.data.account ? { account: body.data.account } : {}) : { kind: body.data.kind, ...(body.data.via ? { via: body.data.via } : {}) }) });
+      if (refused) return json(res, 409, { error: refused });
+      deps.turnedOn?.();
+      asks.of(key)?.start();
+      // That place is awake (it just paired): an earlier link to it that ended while it could not be told is ended there now.
+      void dialer.tellEnded(body.data.origin);
+      return json(res, 200, state());
+    }
+
+    if (path === PAIR_PATH) {
+      if (!deps.owner(auth)) { req.resume(); return json(res, 403, { error: "Only this place's owner can link their computer to it." }); }
+      if (method === "DELETE") {
+        req.resume();
+        const computer = url.searchParams.get("computer") ?? undefined;
+        link.unpair(computer && computer.length <= 200 ? computer : undefined);
+        return json(res, 200, { ok: true });
+      }
+      if (method !== "POST") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+      if (!stillOwn()) { req.resume(); return json(res, 403, { error: NOT_OWN }); }
+      const body = pairBody.safeParse(await readBody(req, 16 * 1024));
+      if (!body.success) return json(res, 400, { error: "send { computer: { id, name }, name }" });
+      if (link.roleOf(peerKey(body.data.computer.id)) === "dialer") return json(res, 409, { error: "This place is linked to that place already, from its own side." });
+      const issued = deps.issue(auth, `Bot link · ${body.data.computer.name}`, body.data.computer.id);
+      const self = { id: deps.environmentId, name: body.data.name };
+      const paired = link.pair({ self, sessionId: issued.sessionId, computer: body.data.computer, ...(body.data.kind ? { kind: body.data.kind } : {}) });
+      if (!paired) { deps.revoke(issued.sessionId); return json(res, 409, { error: "This Cloud already links as many computers as it can. Turn the link off on one of them first." }); }
+      held.get(paired.peer)?.();
+      if (paired.replaced) deps.revoke(paired.replaced);
+      deps.turnedOn?.();
+      return json(res, 200, { token: issued.token, place: self });
+    }
+
+    const peer = auth.kind === "session" ? link.peerOfSession(auth.session.id) : null;
+    if (!peer) { req.resume(); return json(res, 403, { error: "This link is off. Turn it on again in the app." }); }
+    if (!stillOwn()) { req.resume(); return json(res, 403, { error: NOT_OWN }); }
+    if (path === FILE_PATH) {
+      const id = url.searchParams.get("id") ?? "", way = fileWay.safeParse(url.searchParams.get("way")), index = Number(url.searchParams.get("index")), fileName = url.searchParams.get("name") ?? "";
+      if (!id || id.length > 200 || !way.success || !Number.isInteger(index) || !fileName || fileName.length > 255) { req.resume(); return json(res, 400, { error: "send id, way, index and name" }); }
+      if (deps.power()?.sleeping()) { req.resume(); return answerAsleep(res, json); }
+      seen(peer);
+      if (method === "GET" && url.searchParams.has("probe")) return json(res, 200, { have: link.holds(peer, id, way.data, index, fileName, Number(url.searchParams.get("bytes"))) });
+      if (method === "GET") {
+        const file = link.outgoingFile(peer, id, way.data, index);
+        let bytes = -1;
+        try { if (file) bytes = statSync(file.path).size; } catch { /* no longer kept */ }
+        if (!file || bytes < 0) return json(res, 404, { error: "that file is no longer kept" });
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(bytes) });
+        await pipeline(createReadStream(file.path), res).catch(() => {});
+        return;
+      }
+      if (method !== "PUT") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+      const to = link.incoming(peer, id, way.data, index, fileName);
+      if (!to) { req.resume(); return json(res, 409, { error: "that file is not wanted here any more" }); }
+      let taken = 0;
+      const capped = new Transform({ transform(chunk: Buffer, _encoding, done) { taken += chunk.length; done(taken > FILE_MAX_BYTES ? new Error("too large") : null, chunk); } });
+      try {
+        await pipeline(req, capped, createWriteStream(to, { mode: 0o600 }));
+      } catch {
+        rmSync(to, { force: true });
+        if (res.destroyed) return;
+        return json(res, taken > FILE_MAX_BYTES ? 413 : 400, { error: taken > FILE_MAX_BYTES ? `a file may be at most ${Math.round(FILE_MAX_BYTES / (1024 * 1024))} MB` : "the file did not arrive whole" });
+      }
+      return json(res, 200, { ok: true });
+    }
+    if (method !== "POST") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+    const body = syncRequest.safeParse(await readBody(req, 4 * 1024 * 1024));
+    if (!body.success) return json(res, 400, { error: "send { ack, frames, wait }" });
+    const power = deps.power();
+    if (power?.sleeping()) return answerAsleep(res, json);
+    seen(peer);
+    // Each side says what its version reads; a computer on the first version says nothing and is sent only what that reads.
+    link.setLevel(peer, levelOf(req.headers[LEVEL_HEADER]));
+    if ((deps.level ?? PROTOCOL_LEVEL) > 1) res.setHeader(LEVEL_HEADER, String(deps.level ?? PROTOCOL_LEVEL));
+    if (body.data.fresh) link.sessionStarted(peer);
+    link.receive(peer, body.data.frames);
+    const linked = () => auth.kind === "session" && link.peerOfSession(auth.session.id) === peer;
+    if (!linked()) { clearTimeout(gone.get(peer)); gone.delete(peer); return json(res, 200, { session, frames: [] }); }
+    if (body.data.wait > 0 && !link.hasOutgoing(peer, body.data.ack)) await hold(res, peer, body.data.ack, body.data.wait, power?.sleepSignal());
+    if (power?.sleeping()) return answerAsleep(res, json);
+    if (res.writableEnded || res.destroyed) return;
+    if (!stillOwn()) return json(res, 403, { error: NOT_OWN });
+    if (!linked()) return json(res, 403, { error: "This link is off. Turn it on again in the app." });
+    seen(peer);
+    return json(res, 200, { session, frames: link.outgoing(peer, body.data.ack) });
+  };
+}

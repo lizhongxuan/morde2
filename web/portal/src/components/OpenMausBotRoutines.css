@@ -1,0 +1,60 @@
+.omb-routines-panel {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 18px;
+  padding: 16px;
+  border: 1px solid var(--border, #d9dde5);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+}
+
+.omb-routines-heading h3,
+.omb-routines-bot h4 { margin: 0; }
+.omb-routines-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.omb-routines-heading p,
+.omb-routines-bot > p,
+.omb-routines-list p { margin: 5px 0 0; color: var(--muted-strong, #626a78); font-size: 13px; }
+.omb-routines-bot { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border, #d9dde5); }
+.omb-routines-list,
+.omb-routine-runs { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.omb-routines-list > li { padding: 10px 12px; border: 1px solid var(--border, #d9dde5); border-radius: 8px; }
+.omb-routines-item-heading,
+.omb-routine-runs li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; }
+.omb-routines-item-heading span { font-size: 12px; }
+.omb-routines-item-heading .is-enabled { color: var(--success, #187a45); }
+.omb-routines-item-heading .is-disabled { color: var(--muted-strong, #626a78); }
+.omb-routines-item-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
+.omb-routines-toggle { min-height: 32px; padding: 4px 10px; border: 1px solid var(--border-strong, #9ca4b3); border-radius: 7px; background: var(--surface, #fff); color: var(--text, #20242b); cursor: pointer; }
+.omb-routines-run { min-height: 32px; padding: 4px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--accent, #2864dc); font: inherit; font-size: 13px; cursor: pointer; }
+.omb-routines-toggle:disabled,
+.omb-routines-run:disabled { opacity: .58; cursor: wait; }
+.omb-routines-run:focus-visible,
+.omb-routines-toggle:focus-visible { outline: 2px solid var(--focus, #6aa8ff); outline-offset: 2px; }
+.omb-routine-runs { margin-top: 8px; font-size: 12px; color: var(--muted-strong, #626a78); }
+.omb-routines-as-of { margin: 0; color: var(--muted-strong, #626a78); font-size: 12px; }
+.omb-routines-error { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; color: var(--danger, #a33a31); font-size: 12px; line-height: 1.45; }
+.omb-routines-error .button { margin: 0; }
+.omb-routines-pending { display: grid; gap: 7px; padding: 10px 12px; border: 1px solid var(--warning-border, #e8bf78); border-radius: 9px; background: var(--warning-soft, #fff8e9); color: var(--text, #20242b); font-size: 13px; }
+.omb-routines-pending-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.omb-routines-pending p { margin: 0; color: var(--muted-strong, #626a78); font-size: 12px; }
+.omb-routines-operation-error,
+.omb-routines-form-error { margin: 0; color: var(--danger, #a33a31); font-size: 13px; }
+.omb-routines-operation-success { margin: 0; color: var(--success, #187a45); font-size: 13px; }
+.omb-routines-operation-success a { margin-left: 6px; color: var(--accent, #2864dc); }
+.omb-routines-form { display: grid; gap: 14px; padding-top: 8px; }
+.omb-routines-form label { display: grid; gap: 6px; color: var(--text, #20242b); font-size: 13px; font-weight: 600; }
+.omb-routines-form input,
+.omb-routines-form select,
+.omb-routines-form textarea { width: 100%; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid var(--border, #d9dde5); border-radius: 8px; background: var(--surface, #fff); color: var(--text, #20242b); font: inherit; font-weight: 400; }
+.omb-routines-form textarea { min-height: 100px; resize: vertical; }
+.omb-routines-form input:focus-visible,
+.omb-routines-form select:focus-visible,
+.omb-routines-form textarea:focus-visible { outline: 2px solid var(--focus, #6aa8ff); outline-offset: 1px; }
+.omb-routines-form small { color: var(--muted-strong, #626a78); font-size: 11px; font-weight: 400; }
+.omb-routines-form-row { display: grid; grid-template-columns: minmax(140px, .8fr) minmax(180px, 1.2fr); gap: 12px; }
+.omb-routines-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+
+@media (max-width: 520px) {
+  .omb-routines-form-row { grid-template-columns: 1fr; }
+  .omb-routines-pending-row { align-items: flex-start; }
+}

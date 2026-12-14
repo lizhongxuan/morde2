@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'">
+<title>morde-pc</title><link rel="stylesheet" href="morde.css"></head>
+<body>
+<main>
+  <section id="login"><div class="client-brand"><img src="morde-icon.png" width="48" height="48" alt=""><span>morde-pc</span></div><h1>登录</h1><p>使用你的 Morde 账号登录。此电脑会自动获得授权。</p>
+    <form id="login-form"><label>服务地址<input id="origin" type="url" placeholder="https://your-morde.example" autocomplete="url" required></label>
+      <label>账号<input id="name" type="text" autocomplete="username" required></label>
+      <label>密码<input id="password" type="password" autocomplete="current-password" required></label>
+      <button id="submit" type="submit">登录</button></form>
+    <div id="message" role="status" aria-live="polite"></div>
+    <p><button id="register" class="text-button" type="button">注册账号</button><button id="download" class="text-button" type="button">下载安装包</button></p>
+  </section>
+  <section id="connecting-page" class="connecting-page" hidden aria-live="polite"><div class="client-brand"><img src="morde-icon.png" width="48" height="48" alt=""><span>morde-pc</span></div><h1>正在打开对话</h1><p>正在连接 Morde 服务并加载会话，请稍候。</p></section>
+  <section id="offline-page" class="offline-page" hidden><h1>暂时无法连接 Morde</h1>
+    <p id="offline-message" role="status" aria-live="polite">服务暂时不可用。网络恢复后，可从 PC 端「本机项目」入口继续同步。</p>
+    <div class="offline-actions"><button id="retry-assistant" type="button">重试连接</button><button id="sign-out" class="text-button" type="button">退出登录</button></div>
+  </section>
+</main>
+<script src="morde.js"></script>
+</body></html>

@@ -1,0 +1,27 @@
+.omb-settings-summary {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border, #d9dde5);
+  border-radius: 8px;
+  background: var(--surface-muted, #f7f8fa);
+}
+
+.omb-settings-summary h3,
+.omb-settings-summary p { margin: 0; }
+.omb-settings-summary h3 { font-size: 14px; }
+.omb-settings-summary > p,
+.omb-settings-summary-note { color: var(--muted-strong, #626a78); font-size: 12px; }
+.omb-settings-summary-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--danger, #b42318); }
+.omb-settings-summary-error p { font-size: 12px; }
+.omb-settings-summary-error button { flex: none; white-space: nowrap; }
+.omb-settings-summary-values { display: grid; gap: 8px; }
+.omb-settings-summary-values > p,
+.omb-settings-summary-row { display: grid; grid-template-columns: minmax(92px, 0.4fr) minmax(0, 1fr); gap: 8px; margin: 0; }
+.omb-settings-summary-values strong { color: var(--muted-strong, #626a78); font-weight: 500; }
+.omb-settings-summary-values span { overflow-wrap: anywhere; }
+.omb-settings-summary-note { display: block; margin-top: 4px; }
+
+@media (max-width: 520px) {
+  .omb-settings-summary-error { align-items: flex-start; flex-direction: column; }
+}
